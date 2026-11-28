@@ -125,6 +125,9 @@ details.section[open] > summary h2::after { content: " ▴"; }
 .minirow { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .minirow > label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .9rem; white-space: nowrap; }
 .minirow > label input { width: 64px; }
+.minirow > label input[type=date] { width: auto; flex: 1; min-width: 0; }
+.minirow > label:has(input[type=date]) { flex: 1; min-width: 0; }
+[hidden] { display: none !important; }
 .minirow > input[name^="step-label"] { flex: 1; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: .92rem; }
@@ -137,7 +140,7 @@ details.section[open] > summary h2::after { content: " ▴"; }
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
 }
 .tabs button {
-  flex: 1; max-width: 180px; border: 0; background: none; padding: 10px 6px; border-radius: 10px;
+  flex: 1; max-width: 150px; font-size: .92rem; border: 0; background: none; padding: 10px 6px; border-radius: 10px;
   color: var(--muted); font-weight: 600; cursor: pointer;
 }
 .tabs button.active { color: var(--accent); background: var(--accent-soft); }
@@ -178,3 +181,8 @@ details.section[open] > summary h2::after { content: " ▴"; }
 }
 .cyclecard.on { border-color: var(--period); background: var(--period-soft); }
 .cyclecard.on .g-head { color: var(--period); }
+
+/* Checkbox chips inside fields keep their natural size */
+.chip input[type=checkbox] { width: auto; padding: 0; margin: 0; flex: none; }
+.minirow .btn { flex: none; white-space: nowrap; }
+details.field[open] { gap: 8px; }

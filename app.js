@@ -2,7 +2,7 @@ import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE,
 } from './engine.js';
-import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS } from './defaults.js';
+import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, PRODUCT_TYPES } from './defaults.js';
 
 const KEY = 'cleasy:v1';
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -15,7 +15,7 @@ function clone(x) {
 }
 
 function freshState() {
-  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], removedDefaults: [] };
+  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], removedDefaults: [] };
 }
 
 function load() {
@@ -28,8 +28,10 @@ function load() {
   s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
   s.events = s.events || [];
   s.periods = s.periods || [];
+  s.products = s.products || [];
   s.removedDefaults = s.removedDefaults || [];
-  if (!s.settings.startedAt) s.settings.startedAt = todayStr();
+  if (!s.settings.startedAt) s.settings.startedAt = todayStr(new Date(), s.settings.dayStart);
+  if (!s.settings.planStart) s.settings.planStart = s.settings.startedAt;
   // Default tasks added in later app versions show up automatically (unless the user deleted them)
   const have = new Set(s.tasks.map((t) => t.id));
   for (const t of DEFAULT_TASKS) {
@@ -59,14 +61,18 @@ function snapshotForReminders() {
 }
 
 let state = load();
+/** Today's date, honouring the custom day start (e.g. 04:00 for late nights). */
+function today() {
+  return todayStr(new Date(), state?.settings?.dayStart);
+}
 /** Settings + periods: the context schedules are evaluated in. */
 const ctx = () => ({ ...state.settings, periods: state.periods });
-const view = { tab: 'today', taskId: null, draft: null, notes: new Set() };
+const view = { tab: 'today', taskId: null, draft: null, product: null, notes: new Set() };
 
 const byId = () => Object.fromEntries(state.tasks.map((t) => [t.id, t]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-function addEvent(taskId, type, date = todayStr()) {
+function addEvent(taskId, type, date = today()) {
   state.events.push({ id: uid(), taskId, type, date, ts: Date.now() });
   save();
 }
@@ -134,13 +140,33 @@ function scheduleSummary(t) {
 
 // ── Today screen ────────────────────────────────────────────────
 
+const productsOf = (t) => (t.products || []).map((id) => state.products.find((p) => p.id === id)).filter(Boolean);
+
+/** Short “how to” line: products, water first, how long to leave on, rinse off. */
+function howTo(t) {
+  const parts = [];
+  const prods = productsOf(t);
+  if (prods.length) parts.push(prods.map((p) => p.name).join(' + '));
+  if (t.waterBefore) parts.push('wet with water first');
+  if (t.leaveMin) parts.push(`leave on ${t.leaveMin} min`);
+  if (t.rinseAfter && t.leaveMin) parts.push('then rinse');
+  return parts.length ? esc(parts.join(' · ')) : '';
+}
+
+function hasDetails(t) {
+  return Boolean(t.note) || productsOf(t).some((p) => p.note);
+}
+
 function noteBlock(t) {
-  if (!t.note || !view.notes.has(t.id)) return '';
-  return `<div class="note">${esc(t.note)}</div>`;
+  if (!view.notes.has(t.id) || !hasDetails(t)) return '';
+  const prodNotes = productsOf(t).filter((p) => p.note)
+    .map((p) => `<div><b>${esc(p.name)}</b> (${esc(PRODUCT_TYPES[p.type] || p.type)}): ${esc(p.note)}</div>`).join('');
+  return `<div class="note">${t.note ? `<div>${esc(t.note)}</div>` : ''}${prodNotes}</div>`;
 }
 function infoBtn(t) {
-  return t.note ? `<button class="icon" data-action="note" data-id="${t.id}" aria-label="Details">i</button>` : '';
+  return hasDetails(t) ? `<button class="icon" data-action="note" data-id="${t.id}" aria-label="Details">i</button>` : '';
 }
+const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
 
 function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '' }) {
   const check = muted
@@ -161,7 +187,7 @@ function section(title, items, opts = {}) {
 }
 
 function renderToday() {
-  const date = todayStr();
+  const date = today();
   const map = byId();
   const ev = state.events;
   const cx = ctx();
@@ -182,7 +208,7 @@ function renderToday() {
         return row({ t, title: t.name, muted: true,
           sub: `skipping today · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` });
       }
-      let sub = t.optional ? 'if you go out during the day' : '';
+      let sub = joinSub(howTo(t), t.optional ? 'if you go out during the day' : '');
       if (t.kind === 'weekly' && !isDone) {
         sub += `${sub ? ' · ' : ''}<button class="link" data-action="skip" data-id="${t.id}">skip today</button>`;
       }
@@ -216,6 +242,7 @@ function renderToday() {
       else if (info.status === 'window') sub = `can do today · ${days(info.since)} since last${phase}`;
       else if (info.status === 'due') sub = `due today · ${days(info.since)} since last${phase}`;
       else sub = `due, whenever you can · ${days(info.since)} since last${phase}`;
+      sub = joinSub(sub, howTo(t));
       if (info.status === 'window') {
         may.push({ k: info.since, html: row({ t, title, sub }) });
       } else {
@@ -376,7 +403,7 @@ function renderTasks() {
     const items = state.tasks.filter((t) => t.group === g)
       .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
       .map((t) => `<li class="row link-row${t.enabled === false ? ' muted' : ''}" data-action="edit" data-id="${t.id}">
-        <div class="body"><div class="title">${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= todayStr() ? ' · paused' : ''}</div>
+        <div class="body"><div class="title">${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= today() ? ' · paused' : ''}</div>
         <div class="sub">${esc(scheduleSummary(t))}</div></div><span class="chev">›</span></li>`);
     return items.length ? `<section class="section"><h2>${GROUPS[g]}</h2><ul class="list">${items.join('')}</ul></section>` : '';
   });
@@ -386,7 +413,11 @@ function renderTasks() {
 
 // ── Task editor ─────────────────────────────────────────────────
 
-const field = (label, html, hint = '') => `<label class="field"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</label>`;
+// A field is a <label> unless it already contains labels (checkbox chips): labels must not nest.
+const field = (label, html, hint = '') => {
+  const tag = html.includes('<label') ? 'div' : 'label';
+  return `<${tag} class="field"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</${tag}>`;
+};
 const num = (name, v, min = 0) => `<input type="number" inputmode="numeric" min="${min}" name="${name}" value="${esc(v)}">`;
 
 function rowsEditor(kind, rows) {
@@ -435,7 +466,7 @@ function renderEditor() {
 
   let status = '';
   if (!isNew) {
-    const date = todayStr();
+    const date = today();
     const hist = state.events.filter((e) => e.taskId === t.id).sort((a, b) => b.ts - a.ts).slice(0, 15);
     const typeName = { done: t.kind === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped' };
     const stepSel = t.kind === 'cycle' && t.steps.length > 1 ? (() => {
@@ -462,6 +493,14 @@ function renderEditor() {
       ${field('How often', `<select name="kind" data-action="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}"${k === t.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
     </div>
     ${specific}
+    ${field('Products', state.products.length
+      ? `<div class="chips">${state.products.map((p) => `<label class="chip"><input type="checkbox" name="products" value="${p.id}"${(t.products || []).includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`
+      : '<small>No products yet — add them in the Products tab.</small>')}
+    <details class="field"${t.waterBefore || t.leaveMin || t.rinseAfter ? ' open' : ''}><summary>How to apply</summary>
+      <label class="chip"><input type="checkbox" name="waterBefore"${t.waterBefore ? ' checked' : ''}> wet with water first</label>
+      <div class="minirow"><label>leave on ${num('leaveMin', t.leaveMin || '', 0)} min</label></div>
+      <label class="chip"><input type="checkbox" name="rinseAfter"${t.rinseAfter ? ' checked' : ''}> rinse off afterwards</label>
+    </details>
     ${rulesHtml}
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
     ${t.kind === 'cycle' || t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
@@ -484,6 +523,10 @@ function collectForm() {
   if (fd.get('during') === 'on') t.during = 'period'; else delete t.during;
   if (t.kind === 'cycle' || t.kind === 'uses') t.earlyBonus = fd.get('earlyBonus') === 'on';
   const n = (k, d) => { const v = parseInt(fd.get(k), 10); return Number.isFinite(v) ? v : d; };
+  t.products = fd.getAll('products');
+  t.waterBefore = fd.get('waterBefore') === 'on';
+  t.rinseAfter = fd.get('rinseAfter') === 'on';
+  t.leaveMin = Math.max(0, n('leaveMin', 0)) || undefined;
   if (t.kind === 'daily') t.optional = fd.get('optional') === 'on';
   if (t.kind === 'weekly') {
     t.days = fd.getAll('days').map(Number);
@@ -524,25 +567,50 @@ function applyKindDefaults(t) {
 
 function renderSettings() {
   const s = state.settings;
+  const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('');
+  const periods = [...state.periods].sort((a, b) => (a.start < b.start ? 1 : -1));
   return `<header class="top"><div class="date">Settings</div></header>
   <form id="settings" class="form">
-    <div class="two">
-      ${field('Age', num('age', s.age, 1))}
-      ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart)}">`, 'Week-by-week plans count from this date.')}
-    </div>
-    ${field('Skin type', `<input name="skin" value="${esc(s.skin)}">`)}
-    ${field('About my skin', `<textarea name="skinNotes" rows="3">${esc(s.skinNotes)}</textarea>`)}
-    <div class="two">
-      ${field('Cycle length, days', num('cycleLength', s.cycleLength, 15), 'Used until there’s enough of your own data.')}
-      ${field('Period length, days', num('periodLength', s.periodLength, 1))}
-    </div>
+    <section class="section"><h2>Profile</h2>
+      <div class="form">
+        <div class="two">
+          ${field('Age', num('age', s.age ?? '', 1))}
+          ${field('Skin type', `<select name="skinType"><option value="">—</option>${opt(SKIN_TYPES, s.skinType)}</select>`)}
+        </div>
+        <div data-show="combination"${s.skinType === 'combination' ? '' : ' hidden'}>
+          ${field('Which zones are oily / dry', `<textarea name="skinDetails" rows="2" placeholder="e.g. forehead and nose get oily, the rest is normal">${esc(s.skinDetails)}</textarea>`)}
+        </div>
+        <label class="chip"><input type="checkbox" name="hasAllergies"${s.hasAllergies ? ' checked' : ''}> I have allergies</label>
+        <div data-show="allergies"${s.hasAllergies ? '' : ' hidden'}>
+          ${field('Allergic to', `<textarea name="allergies" rows="2">${esc(s.allergies)}</textarea>`)}
+        </div>
+        ${field('Other notes about my skin', `<textarea name="notes" rows="3" placeholder="what dried it out, what worked, …">${esc(s.notes)}</textarea>`)}
+        <label class="chip"><input type="checkbox" name="noBra"${s.noBra ? ' checked' : ''}> I don’t wear a bra</label>
+      </div>
+    </section>
+    <section class="section"><h2>Plan and cycle</h2>
+      <div class="form">
+        <div class="two">
+          ${field('Day starts at', `<input type="time" name="dayStart" value="${esc(s.dayStart || '00:00')}">`, 'Check-offs before this time count for the previous day.')}
+          ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart || '')}">`, 'Week-by-week plans count from this date.')}
+        </div>
+        <div class="two">
+          ${field('Cycle length, approx. days', num('cycleLength', s.cycleLength, 15), 'Replaced by your real average once there are a few periods logged.')}
+          ${field('Period length, days', num('periodLength', s.periodLength, 1))}
+        </div>
+      </div>
+    </section>
     <div class="actions"><button class="btn primary" type="submit">Save</button></div>
   </form>
-  <section class="section"><h2>Periods</h2>
-    ${state.periods.length ? `<ul class="hist">${[...state.periods].sort((a, b) => (a.start < b.start ? 1 : -1)).map((p) =>
+  <section class="section"><h2>Past periods</h2>
+    ${periods.length ? `<ul class="hist">${periods.map((p) =>
       `<li>${shortDate(p.start)} – ${p.end ? shortDate(p.end) : '…'}<button type="button" class="icon" data-action="period-del" data-start="${p.start}" aria-label="Delete">×</button></li>`).join('')}</ul>`
-      : '<p class="sub">Nothing logged yet.</p>'}
-    <div class="minirow"><input type="date" name="periodPast" max="${todayStr()}"><button type="button" class="btn small" data-action="period-add">Add a start date</button></div>
+      : '<p class="sub">Nothing logged yet. Add a few past periods to get a better prediction.</p>'}
+    <div class="minirow">
+      <label>start <input type="date" name="periodPast" max="${today()}"></label>
+      <label>end <input type="date" name="periodPastEnd" max="${today()}"></label>
+    </div>
+    <button type="button" class="btn small" data-action="period-add">Add period</button>
   </section>
   ${renderReminders()}
   <section class="section"><h2>Data</h2>
@@ -553,6 +621,37 @@ function renderSettings() {
     </div>
     <div class="actions"><button class="btn danger quiet" data-action="reset">Reset everything</button></div>
   </section>`;
+}
+
+// ── Products ────────────────────────────────────────────────────
+
+function renderProducts() {
+  const used = (id) => state.tasks.filter((t) => (t.products || []).includes(id)).map((t) => t.name);
+  const groups = Object.entries(PRODUCT_TYPES).map(([type, label]) => {
+    const items = state.products.filter((p) => p.type === type).map((p) => {
+      const u = used(p.id);
+      return `<li class="row link-row" data-action="edit-product" data-id="${p.id}">
+        <div class="body"><div class="title">${esc(p.name)}</div>
+        <div class="sub">${u.length ? `in: ${esc(u.join(', '))}` : 'not used in any task'}</div></div><span class="chev">›</span></li>`;
+    });
+    return items.length ? `<section class="section"><h2>${label}</h2><ul class="list">${items.join('')}</ul></section>` : '';
+  }).join('');
+  return `<header class="top"><div class="date">Products</div>
+    <button class="btn" data-action="new-product">+ Add</button></header>
+    ${groups || '<p class="sub">No products yet. Add what you use, then attach products to tasks in All tasks.</p>'}`;
+}
+
+function renderProductEditor() {
+  const p = view.product;
+  const isNew = !state.products.some((x) => x.id === p.id);
+  return `<header class="top"><button class="link" data-action="back-products">‹ Back</button><div class="date">${isNew ? 'New product' : 'Product'}</div><span></span></header>
+  <form id="product" class="form" autocomplete="off">
+    ${field('Name', `<input name="name" value="${esc(p.name)}" required placeholder="e.g. CeraVe gel-cream">`)}
+    ${field('Type', `<select name="type">${Object.entries(PRODUCT_TYPES).map(([k, v]) => `<option value="${k}"${k === p.type ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
+    ${field('Note', `<textarea name="note" rows="4" placeholder="active ingredients, where to buy, how to use">${esc(p.note || '')}</textarea>`)}
+    <div class="actions"><button class="btn primary" type="submit">Save</button>
+      ${isNew ? '' : '<button type="button" class="btn danger quiet" data-action="delete-product">Delete</button>'}</div>
+  </form>`;
 }
 
 // ── Reminders (skeleton) ────────────────────────────────────────
@@ -610,13 +709,15 @@ const app = document.getElementById('app');
 function render() {
   let html;
   if (view.tab === 'edit' && view.draft) html = renderEditor();
+  else if (view.tab === 'product' && view.product) html = renderProductEditor();
+  else if (view.tab === 'products') html = renderProducts();
   else if (view.tab === 'tasks') html = renderTasks();
   else if (view.tab === 'settings') html = renderSettings();
   else html = renderToday();
   app.innerHTML = html;
   animateScore();
   document.querySelectorAll('nav.tabs button').forEach((b) => {
-    const tab = view.tab === 'edit' ? 'tasks' : view.tab;
+    const tab = { edit: 'tasks', product: 'products' }[view.tab] || view.tab;
     b.classList.toggle('active', b.dataset.tab === tab);
   });
 }
@@ -625,6 +726,7 @@ function go(tab) {
   view.tab = tab;
   if (tab === 'settings') checkReminders().then(() => view.tab === 'settings' && render()).catch(() => {});
   if (tab !== 'edit') view.draft = null;
+  if (tab !== 'product') view.product = null;
   render();
   window.scrollTo(0, 0);
 }
@@ -645,15 +747,15 @@ function commitDraft() {
 
 const actions = {
   toggle(id) {
-    const date = todayStr();
+    const date = today();
     if (!removeLastEvent(id, 'done', date)) addEvent(id, 'done', date);
   },
   skip(id) { addEvent(id, 'skip'); },
-  unskip(id) { removeLastEvent(id, 'skip', todayStr()); },
+  unskip(id) { removeLastEvent(id, 'skip', today()); },
   use(id) { addEvent(id, 'use'); },
-  unuse(id) { removeLastEvent(id, 'use', todayStr()); },
+  unuse(id) { removeLastEvent(id, 'use', today()); },
   change(id) { addEvent(id, 'done'); },
-  unchange(id) { removeLastEvent(id, 'done', todayStr()); },
+  unchange(id) { removeLastEvent(id, 'done', today()); },
   note(id) { view.notes.has(id) ? view.notes.delete(id) : view.notes.add(id); },
   edit(id) { openEditor(byId()[id]); return 'noop'; },
   new() {
@@ -699,27 +801,51 @@ const actions = {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `cleasy-${todayStr()}.json`;
+    a.download = `cleasy-${today()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return 'noop';
   },
   'period-start'() {
-    const d = todayStr();
+    const d = today();
     if (!state.periods.some((p) => p.start === d)) state.periods.push({ start: d });
     save();
   },
   'period-end'() {
-    const ps = periodStatus(state.periods, todayStr(), ctx());
+    const ps = periodStatus(state.periods, today(), ctx());
     const p = state.periods.find((x) => x.start === ps.last?.start);
-    if (p) { p.end = todayStr(); save(); }
+    if (p) { p.end = today(); save(); }
   },
   'period-add'() {
     const d = document.querySelector('[name=periodPast]').value;
+    let end = document.querySelector('[name=periodPastEnd]').value;
     if (!d || state.periods.some((p) => p.start === d)) return 'noop';
-    const len = state.settings.periodLength || 5;
-    state.periods.push({ start: d, end: addDays(d, len - 1) < todayStr() ? addDays(d, len - 1) : undefined });
+    if (end && end < d) end = '';
+    if (!end) {
+      // no end given: assume the usual length (unless that's still in the future)
+      const guess = addDays(d, (state.settings.periodLength || 5) - 1);
+      end = guess < today() ? guess : '';
+    }
+    state.periods.push(end ? { start: d, end } : { start: d });
     save();
+  },
+  'new-product'() {
+    view.product = { id: 'p-' + uid(), name: '', type: 'moisturizer', note: '' };
+    view.tab = 'product';
+  },
+  'edit-product'(id) {
+    view.product = clone(state.products.find((p) => p.id === id));
+    view.tab = 'product';
+  },
+  'back-products'() { go('products'); return 'noop'; },
+  'delete-product'() {
+    if (!confirm('Delete this product? Tasks that use it will just lose the link.')) return 'noop';
+    const id = view.product.id;
+    state.products = state.products.filter((p) => p.id !== id);
+    for (const t of state.tasks) if (t.products) t.products = t.products.filter((x) => x !== id);
+    save();
+    go('products');
+    return 'noop';
   },
   'period-del'(_, el) {
     state.periods = state.periods.filter((p) => p.start !== el.dataset.start);
@@ -733,7 +859,7 @@ const actions = {
   'reminders-test'() {
     Notification.requestPermission().then((p) => {
       if (p !== 'granted') return;
-      const sc = careScore(state.tasks, state.events, todayStr(), ctx(), Date.now());
+      const sc = careScore(state.tasks, state.events, today(), ctx(), Date.now());
       const left = sc.todayItems.filter((x) => !x.done).length;
       return navigator.serviceWorker.ready.then((r) => r.showNotification('Cleasy', {
         body: `Score ${sc.score}. ${left ? `${tasksWord(left)} left` : 'All done'}`,
@@ -760,6 +886,12 @@ app.addEventListener('click', (e) => {
 
 app.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.name === 'skinType' || el.name === 'hasAllergies') {
+    const show = el.name === 'skinType' ? el.value === 'combination' : el.checked;
+    const box = app.querySelector(`[data-show="${el.name === 'skinType' ? 'combination' : 'allergies'}"]`);
+    if (box) box.hidden = !show;
+    return;
+  }
   if (el.dataset.action === 'kind') {
     collectForm();
     view.draft.kind = el.value;
@@ -797,16 +929,34 @@ app.addEventListener('submit', (e) => {
     collectForm();
     commitDraft();
     go('tasks');
+  } else if (e.target.id === 'product') {
+    const fd = new FormData(e.target);
+    const p = view.product;
+    p.name = (fd.get('name') || '').trim() || 'Untitled';
+    p.type = fd.get('type');
+    p.note = fd.get('note') || '';
+    const i = state.products.findIndex((x) => x.id === p.id);
+    if (i >= 0) state.products[i] = clone(p); else state.products.push(clone(p));
+    save();
+    go('products');
   } else if (e.target.id === 'settings') {
     const fd = new FormData(e.target);
+    const noBra = fd.get('noBra') === 'on';
     Object.assign(state.settings, {
-      age: parseInt(fd.get('age'), 10) || state.settings.age,
+      age: parseInt(fd.get('age'), 10) || null,
+      skinType: fd.get('skinType') || '',
+      skinDetails: fd.get('skinDetails') || '',
+      hasAllergies: fd.get('hasAllergies') === 'on',
+      allergies: fd.get('allergies') || '',
+      notes: fd.get('notes') || '',
+      noBra,
       planStart: fd.get('planStart') || state.settings.planStart,
-      skin: fd.get('skin'),
-      skinNotes: fd.get('skinNotes'),
+      dayStart: fd.get('dayStart') || '00:00',
       cycleLength: parseInt(fd.get('cycleLength'), 10) || state.settings.cycleLength,
       periodLength: parseInt(fd.get('periodLength'), 10) || state.settings.periodLength,
     });
+    const bra = state.tasks.find((t) => t.id === 'bra');
+    if (bra) bra.enabled = !noBra;
     save();
     go('today');
   }
@@ -814,14 +964,16 @@ app.addEventListener('submit', (e) => {
 
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
 
-// A new day started while the app was in the background
-let lastDay = todayStr();
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayStr() !== lastDay) {
-    lastDay = todayStr();
+// A new day started (at the custom day start) while the app was open or in the background
+let lastDay = today();
+function checkNewDay() {
+  if (today() !== lastDay) {
+    lastDay = today();
     if (view.tab === 'today') render();
   }
-});
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkNewDay());
+setInterval(checkNewDay, 60000);
 
 try { navigator.storage?.persist?.(); } catch { /* not critical */ }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

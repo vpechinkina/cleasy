@@ -2,7 +2,8 @@
 
 A personal skincare and hygiene tracker that answers one question: **what do I need to do today?**
 It runs in the browser, installs on Android as an app (PWA) and works offline.
-All data stays on the phone; there is no server.
+All data stays on the phone; there is no server. The repository holds only generic defaults:
+personal setup (profile, products, intervals) lives in the app and in backup files.
 
 ## Care score (main screen)
 
@@ -19,20 +20,26 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 
 ## Features
 
-- Evening and morning routine with rules: no toner on retinol or mask evenings,
-  no mask on a retinol day or the day after.
+- Evening and morning routine with rules: no acid toner on retinoid or mask evenings,
+  no mask on a retinoid day or the day after.
 - "Every N–M days" tasks with alternating steps: pillowcase (flip → change),
-  hair (regular shampoo → shampoo + Mycoseb + conditioner).
+  hair (e.g. regular shampoo → anti-dandruff shampoo + conditioner).
 - Phased plans: the day T-shirt interval tightens week by week on its own.
 - Usage counters: bath towel, bra, jeans.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
-- A note on every task: which product it is and how to use it.
-- Cycle: log period start and end, cycle day, next period predicted from the average length.
+- Profile: age, skin type (with details for combination skin), allergies, notes,
+  "I don't wear a bra" (hides the bra counter).
+- Products library with types (cleanser, toner, moisturizer, retinoid, …), attached to tasks.
+- "How to apply" per task: wet with water first, how many minutes to leave on, rinse off.
+- A note on every task, plus product notes, behind the ⓘ button.
+- Cycle: log period start and end (also past periods with dates in Settings), cycle day,
+  next period predicted from the real average or the approximate length you set.
   "Only during period" tasks: pad change every 4–6 hours (time-based), intimate wash.
 - Hair removal (off by default: turn it on and set your own interval).
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
+- Custom day start (default 04:00): late-night check-offs count for the previous day.
 - Backup to a file and restore from it.
 
 ## Development

@@ -12,7 +12,13 @@ function fmtUTC(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export function todayStr(now = new Date()) {
+/**
+ * The current day as 'YYYY-MM-DD'. dayStart ('HH:MM') moves the day boundary past midnight:
+ * with '04:00', 01:30 on the 5th still counts as the 4th.
+ */
+export function todayStr(now = new Date(), dayStart = '00:00') {
+  const [h, m] = String(dayStart || '00:00').split(':').map(Number);
+  now = new Date(now.getTime() - ((h || 0) * 60 + (m || 0)) * 60000);
   const p = (n) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
