@@ -6,7 +6,7 @@
 export const DEFAULT_SETTINGS = {
   age: null,
   skinType: '',
-  skinDetails: '',
+  skinZones: {}, // for combination skin: { forehead: 'oily', cheeks: 'normal', … }
   hasAllergies: false,
   allergies: '',
   notes: '',
@@ -25,6 +25,15 @@ export const SKIN_TYPES = {
   sensitive: 'Sensitive',
 };
 
+/** Face zones asked about for combination skin. */
+export const SKIN_ZONES = {
+  forehead: 'Forehead',
+  nose: 'Nose',
+  chin: 'Chin',
+  cheeks: 'Cheeks',
+  undereye: 'Under the eyes',
+};
+
 export const PRODUCT_TYPES = {
   cleanser: 'Cleanser',
   toner: 'Toner',
@@ -40,6 +49,19 @@ export const PRODUCT_TYPES = {
   body: 'Body care',
   makeup: 'Makeup',
   other: 'Other',
+};
+
+/** Which routine task a new product of each type is attached to by default. */
+export const PRODUCT_TASK = {
+  cleanser: 'wash',
+  toner: 'tonic',
+  moisturizer: 'cream',
+  retinoid: 'retinol',
+  exfoliant: 'mask',
+  spf: 'spf',
+  shampoo: 'hair',
+  dandruff: 'hair',
+  conditioner: 'hair',
 };
 
 export const GROUPS = {
@@ -126,6 +148,15 @@ export const DEFAULT_TASKS = [
     group: 'morning',
     kind: 'daily',
     optional: true,
+    skipReasons: [
+      { id: 'cloudy', label: 'not sunny' },
+      {
+        id: 'indoors',
+        label: 'staying in',
+        warnOnce:
+          'Heads-up: UVA rays pass through window glass and drive skin aging (wrinkles, pigment spots) even indoors. If you spend the day near a window — especially while using a retinoid — SPF is still worth it. Clouds also let most UV through.',
+      },
+    ],
     note: 'When going outside during the day; especially while using a retinoid.',
   },
 
@@ -193,15 +224,18 @@ export const DEFAULT_TASKS = [
     name: 'Sleep T-shirt',
     group: 'clothes',
     kind: 'cycle',
-    steps: [{ label: 'Change', min: 3, max: 4 }],
+    showStep: true,
+    steps: [{ label: 'Put in the laundry', min: 3, max: 4 }],
+    note: 'Put the worn one in the laundry and take a clean one.',
   },
   {
     id: 'daytee',
     name: 'Day T-shirt',
     group: 'clothes',
     kind: 'cycle',
-    steps: [{ label: 'Change', min: 1, max: 2 }],
-    note: 'A phased plan can tighten the interval week by week.',
+    showStep: true,
+    steps: [{ label: 'Put in the laundry', min: 1, max: 2 }],
+    note: 'Put the worn one in the laundry and take a clean one. A phased plan can tighten the interval week by week.',
   },
   {
     id: 'bra',

@@ -27,9 +27,15 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Phased plans: the day T-shirt interval tightens week by week on its own.
 - Usage counters: bath towel, bra, jeans.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
-- Profile: age, skin type (with details for combination skin), allergies, notes,
+- Profile: age, skin type (for combination skin: a type per zone — forehead, nose, chin, cheeks,
+  under the eyes), allergies, notes,
   "I don't wear a bra" (hides the bra counter).
-- Products library with types (cleanser, toner, moisturizer, retinoid, …), attached to tasks.
+- Products library with types (cleanser, toner, moisturizer, retinoid, SPF, …) and the skin types they suit,
+  kept in sync with the routine:
+  a product's "Used in" and a task's "Products" are the same link; a new product is attached to the
+  matching step by type, and a step that was off is turned on.
+- SPF can be skipped with a reason ("not sunny", "staying in"); the first "staying in" shows a one-time
+  note about UVA through windows.
 - "How to apply" per task: wet with water first, how many minutes to leave on, rinse off.
 - A note on every task, plus product notes, behind the ⓘ button.
 - Cycle: log period start and end (also past periods with dates in Settings), cycle day,
@@ -41,6 +47,8 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
 - Custom day start (default 04:00): late-night check-offs count for the previous day.
 - Backup to a file and restore from it.
+
+Ideas for later are in [BACKLOG.md](BACKLOG.md).
 
 ## Development
 

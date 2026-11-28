@@ -186,3 +186,15 @@ details.section[open] > summary h2::after { content: " ▴"; }
 .chip input[type=checkbox] { width: auto; padding: 0; margin: 0; flex: none; }
 .minirow .btn { flex: none; white-space: nowrap; }
 details.field[open] { gap: 8px; }
+
+/* One-time notice */
+.notice {
+  background: var(--hot-soft); border: 1px solid var(--hot); border-radius: var(--radius);
+  padding: 12px 16px; margin: 0 0 18px;
+}
+.notice p { margin: 0 0 8px; }
+
+/* Skin type by zone */
+.zones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.zone { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
+.zone select { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }

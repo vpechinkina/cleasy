@@ -2,7 +2,7 @@ import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE,
 } from './engine.js';
-import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, PRODUCT_TYPES } from './defaults.js';
+import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -15,7 +15,7 @@ function clone(x) {
 }
 
 function freshState() {
-  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], removedDefaults: [] };
+  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], seenWarnings: [], removedDefaults: [] };
 }
 
 function load() {
@@ -29,6 +29,7 @@ function load() {
   s.events = s.events || [];
   s.periods = s.periods || [];
   s.products = s.products || [];
+  s.seenWarnings = s.seenWarnings || [];
   s.removedDefaults = s.removedDefaults || [];
   if (!s.settings.startedAt) s.settings.startedAt = todayStr(new Date(), s.settings.dayStart);
   if (!s.settings.planStart) s.settings.planStart = s.settings.startedAt;
@@ -72,8 +73,8 @@ const view = { tab: 'today', taskId: null, draft: null, product: null, notes: ne
 const byId = () => Object.fromEntries(state.tasks.map((t) => [t.id, t]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-function addEvent(taskId, type, date = today()) {
-  state.events.push({ id: uid(), taskId, type, date, ts: Date.now() });
+function addEvent(taskId, type, date = today(), extra = {}) {
+  state.events.push({ id: uid(), taskId, type, date, ts: Date.now(), ...extra });
   save();
 }
 
@@ -118,7 +119,7 @@ function lowerFirst(s) {
 }
 
 function cycleTitle(t, step) {
-  return t.steps.length > 1 ? `${t.name}: ${lowerFirst(step.label)}` : t.name;
+  return t.steps.length > 1 || t.showStep ? `${t.name}: ${lowerFirst(step.label)}` : t.name;
 }
 
 function scheduleSummary(t) {
@@ -205,11 +206,16 @@ function renderToday() {
       const reason = isDone ? null : blockReason(t, date, map, ev, 0, cx);
       if (reason) return row({ t, title: t.name, sub: `not today: ${esc(reason)}`, muted: true });
       if (skipped) {
+        const ev1 = ev.find((e) => e.taskId === t.id && e.type === 'skip' && e.date === date);
+        const why = (t.skipReasons || []).find((r) => r.id === ev1?.reason)?.label;
         return row({ t, title: t.name, muted: true,
-          sub: `skipping today · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` });
+          sub: `skipping today${why ? `: ${esc(why)}` : ''} · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` });
       }
-      let sub = joinSub(howTo(t), t.optional ? 'if you go out during the day' : '');
-      if (t.kind === 'weekly' && !isDone) {
+      let sub = joinSub(howTo(t), t.optional && !t.skipReasons ? 'if you go out during the day' : '');
+      if (!isDone && t.skipReasons?.length) {
+        sub += `${sub ? ' · ' : ''}skip: ${t.skipReasons.map((r) =>
+          `<button class="link" data-action="skip" data-id="${t.id}" data-reason="${r.id}">${esc(r.label)}</button>`).join(', ')}`;
+      } else if (t.kind === 'weekly' && !isDone) {
         sub += `${sub ? ' · ' : ''}<button class="link" data-action="skip" data-id="${t.id}">skip today</button>`;
       }
       return row({ t, title: t.name, sub, done: isDone });
@@ -302,6 +308,7 @@ function renderToday() {
   return [
     `<header class="top"><div><div class="date">${esc(humanDate(date))}</div>${week ? `<div class="sub">${week}</div>` : ''}</div></header>`,
     saveFailed ? '<p class="warn">Can’t save data in this browser. Your check-offs will be lost when you close it.</p>' : '',
+    view.notice ? `<section class="notice"><p>${esc(view.notice)}</p><button class="btn small" data-action="dismiss-notice">Got it</button></section>` : '',
     renderScore(date),
     renderPeriodCard(ps),
     body,
@@ -578,7 +585,12 @@ function renderSettings() {
           ${field('Skin type', `<select name="skinType"><option value="">—</option>${opt(SKIN_TYPES, s.skinType)}</select>`)}
         </div>
         <div data-show="combination"${s.skinType === 'combination' ? '' : ' hidden'}>
-          ${field('Which zones are oily / dry', `<textarea name="skinDetails" rows="2" placeholder="e.g. forehead and nose get oily, the rest is normal">${esc(s.skinDetails)}</textarea>`)}
+          <div class="field"><span>Skin type by zone</span>
+            <div class="zones">${Object.entries(SKIN_ZONES).map(([z, label]) => `<label class="zone"><span>${label}</span>
+              <select name="zone-${z}"><option value="">—</option>${Object.entries(SKIN_TYPES).filter(([k]) => k !== 'combination')
+                .map(([k, v]) => `<option value="${k}"${s.skinZones?.[z] === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`).join('')}
+            </div>
+          </div>
         </div>
         <label class="chip"><input type="checkbox" name="hasAllergies"${s.hasAllergies ? ' checked' : ''}> I have allergies</label>
         <div data-show="allergies"${s.hasAllergies ? '' : ' hidden'}>
@@ -648,7 +660,13 @@ function renderProductEditor() {
   <form id="product" class="form" autocomplete="off">
     ${field('Name', `<input name="name" value="${esc(p.name)}" required placeholder="e.g. CeraVe gel-cream">`)}
     ${field('Type', `<select name="type">${Object.entries(PRODUCT_TYPES).map(([k, v]) => `<option value="${k}"${k === p.type ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
+    ${field('Suits skin types', `<div class="chips"><label class="chip"><input type="checkbox" name="skinAll"${(p.skinTypes || []).length ? '' : ' checked'}> All</label>${Object.entries(SKIN_TYPES).map(([k, v]) =>
+      `<label class="chip"><input type="checkbox" name="skinTypes" value="${k}"${(p.skinTypes || []).includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>`)}
     ${field('Note', `<textarea name="note" rows="4" placeholder="active ingredients, where to buy, how to use">${esc(p.note || '')}</textarea>`)}
+    ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.kind !== 'once').map((t) => {
+      const on = isNew ? (p.usedIn || []).includes(t.id) : (t.products || []).includes(p.id);
+      return `<label class="chip"><input type="checkbox" name="usedIn" value="${t.id}"${on ? ' checked' : ''}> ${esc(t.name)}${t.enabled === false ? ' (off)' : ''}</label>`;
+    }).join('')}</div>`, 'A step that is off gets turned on when you attach a product to it.')}
     <div class="actions"><button class="btn primary" type="submit">Save</button>
       ${isNew ? '' : '<button type="button" class="btn danger quiet" data-action="delete-product">Delete</button>'}</div>
   </form>`;
@@ -750,7 +768,20 @@ const actions = {
     const date = today();
     if (!removeLastEvent(id, 'done', date)) addEvent(id, 'done', date);
   },
-  skip(id) { addEvent(id, 'skip'); },
+  skip(id, el) {
+    const reason = el.dataset.reason;
+    addEvent(id, 'skip', today(), reason ? { reason } : {});
+    // Some skip reasons come with a one-time explanation (e.g. SPF indoors)
+    const r = (byId()[id]?.skipReasons || []).find((x) => x.id === reason);
+    const key = `${id}:${reason}`;
+    if (r?.warnOnce && !state.seenWarnings.includes(key)) {
+      state.seenWarnings.push(key);
+      view.notice = r.warnOnce;
+      save();
+      window.scrollTo(0, 0);
+    }
+  },
+  'dismiss-notice'() { view.notice = null; },
   unskip(id) { removeLastEvent(id, 'skip', today()); },
   use(id) { addEvent(id, 'use'); },
   unuse(id) { removeLastEvent(id, 'use', today()); },
@@ -830,7 +861,7 @@ const actions = {
     save();
   },
   'new-product'() {
-    view.product = { id: 'p-' + uid(), name: '', type: 'moisturizer', note: '' };
+    view.product = { id: 'p-' + uid(), name: '', type: 'moisturizer', note: '', usedIn: ['cream'] };
     view.tab = 'product';
   },
   'edit-product'(id) {
@@ -886,6 +917,19 @@ app.addEventListener('click', (e) => {
 
 app.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.form?.id === 'product' && el.name === 'type' && !state.products.some((x) => x.id === view.product.id)) {
+    const suggested = PRODUCT_TASK[el.value];
+    app.querySelectorAll('#product [name=usedIn]').forEach((cb) => { cb.checked = cb.value === suggested; });
+    return;
+  }
+  if (el.form?.id === 'product' && (el.name === 'skinAll' || el.name === 'skinTypes')) {
+    const all = el.form.querySelector('[name=skinAll]');
+    const specific = [...el.form.querySelectorAll('[name=skinTypes]')];
+    if (el.name === 'skinAll' && el.checked) specific.forEach((x) => { x.checked = false; });
+    if (el.name === 'skinTypes' && el.checked) all.checked = false;
+    if (!specific.some((x) => x.checked)) all.checked = true;
+    return;
+  }
   if (el.name === 'skinType' || el.name === 'hasAllergies') {
     const show = el.name === 'skinType' ? el.value === 'combination' : el.checked;
     const box = app.querySelector(`[data-show="${el.name === 'skinType' ? 'combination' : 'allergies'}"]`);
@@ -935,6 +979,19 @@ app.addEventListener('submit', (e) => {
     p.name = (fd.get('name') || '').trim() || 'Untitled';
     p.type = fd.get('type');
     p.note = fd.get('note') || '';
+    p.skinTypes = fd.getAll('skinTypes');
+    // Keep products and routine in sync: the product's “Used in” is the tasks' product lists
+    const usedIn = new Set(fd.getAll('usedIn'));
+    for (const t of state.tasks) {
+      const has = (t.products || []).includes(p.id);
+      if (usedIn.has(t.id) && !has) {
+        t.products = [...(t.products || []), p.id];
+        if (t.enabled === false && t.id !== 'bra') t.enabled = true;
+      } else if (!usedIn.has(t.id) && has) {
+        t.products = t.products.filter((x) => x !== p.id);
+      }
+    }
+    delete p.usedIn;
     const i = state.products.findIndex((x) => x.id === p.id);
     if (i >= 0) state.products[i] = clone(p); else state.products.push(clone(p));
     save();
@@ -945,7 +1002,7 @@ app.addEventListener('submit', (e) => {
     Object.assign(state.settings, {
       age: parseInt(fd.get('age'), 10) || null,
       skinType: fd.get('skinType') || '',
-      skinDetails: fd.get('skinDetails') || '',
+      skinZones: Object.fromEntries(Object.keys(SKIN_ZONES).map((z) => [z, fd.get(`zone-${z}`) || '']).filter(([, v]) => v)),
       hasAllergies: fd.get('hasAllergies') === 'on',
       allergies: fd.get('allergies') || '',
       notes: fd.get('notes') || '',
