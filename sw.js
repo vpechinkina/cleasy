@@ -1,0 +1,70 @@
+// Service worker (module): offline cache and a daily summary reminder.
+// Bump VERSION whenever app files change.
+import { careScore, todayStr } from './engine.js';
+
+const VERSION = 'cleasy-v1';
+const ASSETS = [
+  './', './index.html', './style.css', './app.js', './engine.js', './defaults.js',
+  './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
+];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== 'cleasy-data').map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+// Network first (so updates arrive right away), cache when offline.
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  e.respondWith(
+    fetch(req)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(VERSION).then((c) => c.put(req, copy));
+        return res;
+      })
+      .catch(() => caches.match(req).then((r) => r || caches.match('./index.html'))),
+  );
+});
+
+// ── Daily summary ───────────────────────────────────────────────
+// The app puts a copy of its data in Cache Storage (localStorage isn't visible from here).
+
+async function dailySummary() {
+  const res = await caches.open('cleasy-data').then((c) => c.match('./__state.json'));
+  if (!res) return;
+  const state = await res.json();
+  const date = todayStr();
+  const sc = careScore(state.tasks, state.events, date, { ...state.settings, periods: state.periods || [] }, Date.now());
+  const left = sc.todayItems.filter((x) => !x.done);
+  if (!left.length) return; // all done: don't bother
+  const names = left.slice(0, 3).map((x) => x.t.name).join(', ');
+  await self.registration.showNotification(`Score ${sc.score} · ${left.length} left`, {
+    body: names + (left.length > 3 ? '…' : ''),
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    tag: 'cleasy-daily',
+  });
+}
+
+self.addEventListener('periodicsync', (e) => {
+  if (e.tag === 'cleasy-daily') e.waitUntil(dailySummary());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then((list) => {
+      const open = list.find((c) => 'focus' in c);
+      return open ? open.focus() : self.clients.openWindow('./');
+    }),
+  );
+});

@@ -1,0 +1,310 @@
+// Pure scheduling logic: no DOM, no storage. Tested with node.
+// All dates are 'YYYY-MM-DD' strings in the user's local time.
+
+const DAY = 86400000;
+
+export function parseDate(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function fmtUTC(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function todayStr(now = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+export function addDays(s, n) {
+  return fmtUTC(parseDate(s) + n * DAY);
+}
+
+/** Days from a to b (b − a). */
+export function diffDays(a, b) {
+  return Math.round((parseDate(b) - parseDate(a)) / DAY);
+}
+
+/** 0 = Sunday … 6 = Saturday */
+export function weekday(s) {
+  return new Date(parseDate(s)).getUTCDay();
+}
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+export function isPaused(task, date) {
+  return Boolean(task.pausedUntil) && date <= task.pausedUntil;
+}
+
+export function hasStarted(task, date) {
+  return !task.startDate || date >= task.startDate;
+}
+
+/** ctx is the settings plus ctx.periods (for “only during period” tasks). */
+function isLive(task, date, ctx) {
+  if (task.enabled === false || isPaused(task, date) || !hasStarted(task, date)) return false;
+  if (task.during === 'period' && !periodStatus(ctx?.periods, date, ctx).inPeriod) return false;
+  return true;
+}
+
+function eventsOf(events, taskId) {
+  return events.filter((e) => e.taskId === taskId);
+}
+
+export function hasEvent(events, taskId, date, type = 'done') {
+  return events.some((e) => e.taskId === taskId && e.type === type && e.date === date);
+}
+
+/** Whether a daily/weekly task is on the schedule for this date (rules not applied). */
+export function isScheduled(task, date, ctx) {
+  if (!isLive(task, date, ctx)) return false;
+  if (task.kind === 'daily') return true;
+  if (task.kind === 'weekly') return (task.days || []).includes(weekday(date));
+  return false;
+}
+
+/**
+ * Whether a task is active on this day: done, or scheduled and neither skipped nor blocked.
+ * depth guards against mutual rules (A not with B, B not with A).
+ */
+function isActiveOn(task, date, tasksById, events, depth, ctx) {
+  if (hasEvent(events, task.id, date)) return true;
+  if (!isScheduled(task, date, ctx)) return false;
+  if (hasEvent(events, task.id, date, 'skip')) return false;
+  if (depth > 4) return true;
+  return !blockReason(task, date, tasksById, events, depth + 1, ctx);
+}
+
+/** Why the task can't be done on this date (“not on the same day as” / “not on the day after” rules), or null. */
+export function blockReason(task, date, tasksById, events, depth = 0, ctx = undefined) {
+  const rules = task.rules || {};
+  for (const id of rules.notSameDay || []) {
+    const other = tasksById[id];
+    if (other && isActiveOn(other, date, tasksById, events, depth, ctx)) {
+      return `not on the same day as “${other.name}”`;
+    }
+  }
+  const yesterday = addDays(date, -1);
+  for (const id of rules.notDayAfter || []) {
+    const other = tasksById[id];
+    if (other && hasEvent(events, id, yesterday)) {
+      return `“${other.name}” was yesterday`;
+    }
+  }
+  return null;
+}
+
+/** Interval bounds for a step, taking the phased plan into account (phases count from settings.planStart). */
+export function stepBounds(task, stepIndex, date, settings) {
+  const step = task.steps[stepIndex];
+  if (task.phases && task.phases.length && settings && settings.planStart) {
+    const day = diffDays(settings.planStart, date);
+    let current = null;
+    for (const ph of [...task.phases].sort((a, b) => a.fromDay - b.fromDay)) {
+      if (day >= ph.fromDay) current = ph;
+    }
+    if (current) return { min: current.min, max: current.max, phase: current };
+  }
+  return { min: step.min, max: step.max, phase: null };
+}
+
+function classify(since, min, max) {
+  if (since < min) return 'early';
+  if (since < max) return 'window';
+  if (since === max) return 'due';
+  return 'overdue';
+}
+
+/**
+ * State of an “every N–M days” task on a date.
+ * Computed from events BEFORE that date, so checking it off today doesn't move it out of its list.
+ */
+export function cycleInfo(task, events, date, settings) {
+  const n = task.steps.length;
+  const all = eventsOf(events, task.id)
+    .filter((e) => e.type === 'done')
+    .sort((a, b) => (a.date === b.date ? a.ts - b.ts : a.date < b.date ? -1 : 1));
+  const before = all.filter((e) => e.date < date);
+  const today = all.filter((e) => e.date === date);
+  const offset = task.stepOffset || 0;
+
+  const stepIndex = mod(offset + before.length, n);
+  let last = task.lastDate || null;
+  if (before.length) {
+    const d = before[before.length - 1].date;
+    if (!last || d > last) last = d;
+  }
+  const { min, max, phase } = stepBounds(task, stepIndex, date, settings);
+  const since = last ? diffDays(last, date) : null;
+  const status = last === null ? 'unknown' : classify(since, min, max);
+
+  return {
+    stepIndex,
+    step: task.steps[stepIndex],
+    nextStepIndex: mod(offset + all.length, n),
+    min,
+    max,
+    phase,
+    last,
+    since,
+    status,
+    daysLeft: status === 'early' ? min - since : 0,
+    overBy: status === 'overdue' ? since - max : 0,
+    doneToday: today.length > 0,
+    doneTodayStep: today.length ? task.steps[mod(offset + before.length + today.length - 1, n)] : null,
+  };
+}
+
+/** State of a usage-based task (towel, jeans): uses since the last change. */
+export function usesInfo(task, events) {
+  const evs = eventsOf(events, task.id).sort((a, b) => a.ts - b.ts);
+  let lastDoneTs = -Infinity;
+  let lastDoneDate = task.lastDate || null;
+  for (const e of evs) {
+    if (e.type === 'done') {
+      lastDoneTs = e.ts;
+      lastDoneDate = e.date;
+    }
+  }
+  const count = (lastDoneTs === -Infinity ? task.seedUses || 0 : 0) +
+    evs.filter((e) => e.type === 'use' && e.ts > lastDoneTs).length;
+  return { count, lastDoneDate, status: classify(count, task.min, task.max) };
+}
+
+/** An “every N–M hours” task (pad): based on the time of the last check-off. */
+export function hoursInfo(task, events, nowMs) {
+  let last = null;
+  for (const e of events) {
+    if (e.taskId === task.id && e.type === 'done' && (last === null || e.ts > last)) last = e.ts;
+  }
+  if (last === null) return { last: null, sinceH: null, status: 'unknown' };
+  const sinceH = (nowMs - last) / 3600000;
+  const status = sinceH < task.minH ? 'early' : sinceH < task.maxH ? 'window' : 'overdue';
+  return { last, sinceH, status, from: last + task.minH * 3600000, until: last + task.maxH * 3600000 };
+}
+
+// ── Menstrual cycle ─────────────────────────────────────────────
+// periods: [{ start: 'YYYY-MM-DD', end?: 'YYYY-MM-DD' }]
+
+export function periodStatus(periods, date, settings = {}) {
+  const periodLength = settings.periodLength || 5;
+  const past = (periods || []).filter((p) => p.start <= date).sort((a, b) => (a.start < b.start ? -1 : 1));
+  if (!past.length) return { known: false, inPeriod: false };
+  // average cycle length over the last 6 cycles; implausible values are dropped
+  const lengths = [];
+  for (let i = Math.max(1, past.length - 6); i < past.length; i++) {
+    const L = diffDays(past[i - 1].start, past[i].start);
+    if (L >= 15 && L <= 60) lengths.push(L);
+  }
+  const avg = lengths.length
+    ? Math.round(lengths.reduce((a, b) => a + b, 0) / lengths.length)
+    : settings.cycleLength || 28;
+  const last = past[past.length - 1];
+  const dayOfCycle = diffDays(last.start, date) + 1;
+  // If no end is logged, assume it's ongoing, but no longer than the usual length + 3 days (in case it wasn't logged)
+  const inPeriod = last.end ? date <= last.end : dayOfCycle <= periodLength + 3;
+  const nextStart = addDays(last.start, avg);
+  return {
+    known: true, inPeriod, dayOfCycle, last, avg, nextStart,
+    daysToNext: diffDays(date, nextStart),
+    endOpen: !last.end && inPeriod,
+  };
+}
+
+export function onceInfo(task, events) {
+  return { done: eventsOf(events, task.id).some((e) => e.type === 'done') };
+}
+
+// ── Care score ──────────────────────────────────────────────────
+// score = 70 × usual (average share done over the previous 7 days)
+//       + 30 × today (share done today)
+//       + ahead (+1 per day before the deadline for earlyBonus tasks, over 7 days, max +20)
+//       − 10 per schedule violation in the last 7 days (and then no ahead bonus).
+
+export const SCORE = { base: 70, today: 30, aheadMax: 20, violation: 10, window: 7 };
+
+/** Required tasks for a date and whether they're done. today=true also includes tasks never logged. */
+export function dayRequired(tasks, events, date, settings, { today = false, nowMs = null } = {}) {
+  const map = Object.fromEntries(tasks.map((t) => [t.id, t]));
+  const items = [];
+  for (const t of tasks) {
+    if (t.enabled === false) continue;
+    if (t.kind === 'daily' || t.kind === 'weekly') {
+      if (t.optional || !isScheduled(t, date, settings)) continue;
+      const done = hasEvent(events, t.id, date);
+      if (!done && (hasEvent(events, t.id, date, 'skip') || blockReason(t, date, map, events, 0, settings))) continue;
+      items.push({ t, done });
+    } else if (t.kind === 'hours') {
+      if (!today || nowMs === null || !isLive(t, date, settings)) continue;
+      const info = hoursInfo(t, events, nowMs);
+      if (info.status === 'overdue' || info.status === 'unknown') items.push({ t, done: false, info });
+      else if (hasEvent(events, t.id, date)) items.push({ t, done: true, info });
+    } else if (t.kind === 'cycle') {
+      if (!isLive(t, date, settings)) continue;
+      const info = cycleInfo(t, events, date, settings);
+      if (info.status === 'due' || info.status === 'overdue' || (today && info.status === 'unknown')) {
+        items.push({ t, done: info.doneToday, info });
+      }
+    } else if (t.kind === 'uses') {
+      if (!isLive(t, date, settings)) continue;
+      const before = events.filter((e) => e.taskId !== t.id || e.date < date || (e.date === date && e.type !== 'done'));
+      const info = usesInfo(t, before);
+      if (info.status === 'due' || info.status === 'overdue') items.push({ t, done: hasEvent(events, t.id, date) });
+    }
+  }
+  return items;
+}
+
+const ratio = (items) => (items.length ? items.filter((x) => x.done).length / items.length : 1);
+
+/** “Done” check-offs in a range: which were ahead of schedule and which broke it. */
+export function judgeEvents(tasks, events, from, to, settings) {
+  const map = Object.fromEntries(tasks.map((t) => [t.id, t]));
+  const ahead = [], violations = [];
+  const seen = new Set();
+  for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
+    if (e.type !== 'done' || e.date < from || e.date > to) continue;
+    const t = map[e.taskId];
+    if (!t) continue;
+    if (t.kind === 'daily' || t.kind === 'weekly') {
+      const reason = !isScheduled(t, e.date, settings)
+        ? (isPaused(t, e.date) ? 'paused' : 'off schedule')
+        : blockReason(t, e.date, map, events, 0, settings);
+      if (reason) violations.push({ t, date: e.date, reason });
+    } else if (!t.earlyBonus) {
+      continue;
+    } else if (t.kind === 'cycle') {
+      const key = t.id + e.date;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const info = cycleInfo(t, events, e.date, settings);
+      if (info.status === 'early' || info.status === 'window') ahead.push({ t, date: e.date, days: info.max - info.since });
+    } else if (t.kind === 'uses') {
+      const info = usesInfo(t, events.filter((x) => x.ts < e.ts));
+      if (info.status === 'early' || info.status === 'window') ahead.push({ t, date: e.date, days: t.max - info.count });
+    }
+  }
+  return { ahead, violations };
+}
+
+export function careScore(tasks, events, date, settings, nowMs = null) {
+  const todayItems = dayRequired(tasks, events, date, settings, { today: true, nowMs });
+  const past = [];
+  for (let i = 1; i <= SCORE.window; i++) {
+    const d = addDays(date, -i);
+    if (settings.startedAt && d < settings.startedAt) break;
+    past.push(ratio(dayRequired(tasks, events, d, settings)));
+  }
+  const usual = past.length ? past.reduce((a, b) => a + b, 0) / past.length : 1;
+  const { ahead, violations } = judgeEvents(tasks, events, addDays(date, -(SCORE.window - 1)), date, settings);
+  const base = SCORE.base * usual;
+  const today = SCORE.today * ratio(todayItems);
+  const bonus = violations.length ? 0 : Math.min(SCORE.aheadMax, ahead.reduce((s, a) => s + a.days, 0));
+  const penalty = SCORE.violation * violations.length;
+  return {
+    score: Math.max(0, Math.round(base + today + bonus - penalty)),
+    base: Math.round(base), today: Math.round(today), bonus, penalty,
+    ahead, violations, todayItems, pastDays: past.length,
+  };
+}

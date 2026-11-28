@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addDays, diffDays, weekday, isScheduled, blockReason, cycleInfo, usesInfo,
+  careScore, dayRequired, periodStatus, hoursInfo,
+} from '../engine.js';
+import { DEFAULT_TASKS, DEFAULT_SETTINGS } from '../defaults.js';
+
+const tasks = JSON.parse(JSON.stringify(DEFAULT_TASKS));
+const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
+let ts = 0;
+const ev = (taskId, date, type = 'done') => ({ id: String(++ts), taskId, date, type, ts });
+
+// ── Dates ───────────────────────────────────────────────────────
+
+test('date helpers', () => {
+  assert.equal(addDays('2026-11-28', 4), '2026-12-02');
+  assert.equal(diffDays('2026-11-28', '2026-12-05'), 7);
+  assert.equal(weekday('2026-11-28'), 6); // Saturday
+  assert.equal(addDays('2027-03-27', 2), '2027-03-29'); // DST switch doesn't break it
+});
+
+// ── Evening routine rules ───────────────────────────────────────
+
+test('retinol: Tue and Fri, only from its start date', () => {
+  assert.equal(isScheduled(byId.retinol, '2026-12-15'), false); // Tuesday before start
+  assert.equal(isScheduled(byId.retinol, '2026-12-22'), true); // Tuesday
+  assert.equal(isScheduled(byId.retinol, '2026-12-23'), false); // Wednesday
+  assert.equal(isScheduled(byId.retinol, '2026-12-25'), true); // Friday
+});
+
+test('toner is off on retinol evenings', () => {
+  assert.match(blockReason(byId.tonic, '2026-12-22', byId, []), /retinol/);
+  assert.equal(blockReason(byId.tonic, '2026-12-23', byId, []), null);
+  // retinol skipped → toner is fine
+  assert.equal(blockReason(byId.tonic, '2026-12-22', byId, [ev('retinol', '2026-12-22', 'skip')]), null);
+});
+
+test('toner is off on mask evenings (Sunday)', () => {
+  assert.match(blockReason(byId.tonic, '2026-11-29', byId, []), /mask/);
+});
+
+test('mask: not on a retinol day and not the day after', () => {
+  const mask = { ...byId.mask, days: [3] }; // moved to Wednesday
+  const map = { ...byId, mask };
+  assert.match(blockReason(mask, '2026-12-23', map, [ev('retinol', '2026-12-22')]), /yesterday/);
+  assert.equal(blockReason(mask, '2026-12-23', map, []), null); // no retinol yesterday
+  const maskTue = { ...byId.mask, days: [2] };
+  assert.match(blockReason(maskTue, '2026-12-22', { ...byId, mask: maskTue }, []), /same day/);
+});
+
+// ── Every N–M days ──────────────────────────────────────────────
+
+test('hair alternates and the order survives a late wash', () => {
+  const hair = byId.hair;
+  let events = [ev('hair', '2026-11-28')];
+  let info = cycleInfo(hair, events, '2026-11-29', DEFAULT_SETTINGS);
+  assert.equal(info.status, 'early');
+  assert.equal(info.step.label, 'Shampoo + Mycoseb + conditioner');
+  assert.equal(cycleInfo(hair, events, '2026-11-30', DEFAULT_SETTINGS).status, 'window');
+  assert.equal(cycleInfo(hair, events, '2026-12-01', DEFAULT_SETTINGS).status, 'due');
+  info = cycleInfo(hair, events, '2026-12-04', DEFAULT_SETTINGS);
+  assert.equal(info.status, 'overdue');
+  assert.equal(info.step.label, 'Shampoo + Mycoseb + conditioner');
+  events = [...events, ev('hair', '2026-12-04')];
+  info = cycleInfo(hair, events, '2026-12-05', DEFAULT_SETTINGS);
+  assert.equal(info.step.label, 'Regular shampoo');
+});
+
+test('checking off today keeps the task in its list', () => {
+  const events = [ev('hair', '2026-11-28'), ev('hair', '2026-12-01')];
+  const info = cycleInfo(byId.hair, events, '2026-12-01', DEFAULT_SETTINGS);
+  assert.equal(info.doneToday, true);
+  assert.equal(info.status, 'due');
+  assert.equal(info.doneTodayStep.label, 'Shampoo + Mycoseb + conditioner');
+});
+
+test('pillowcase: flip, then change', () => {
+  const p = byId.pillowcase;
+  let info = cycleInfo(p, [], '2026-12-01', DEFAULT_SETTINGS);
+  assert.equal(info.step.label, 'Flip');
+  assert.equal(info.status, 'window');
+  info = cycleInfo(p, [ev('pillowcase', '2026-12-01')], '2026-12-05', DEFAULT_SETTINGS);
+  assert.equal(info.step.label, 'Change');
+  assert.equal(info.status, 'due');
+});
+
+test('next step can be picked manually via stepOffset', () => {
+  const p = { ...byId.pillowcase, stepOffset: 1 };
+  assert.equal(cycleInfo(p, [], '2026-12-01', DEFAULT_SETTINGS).step.label, 'Change');
+});
+
+test('day T-shirt moves to the next phase of the plan', () => {
+  const t = byId.daytee;
+  const w1 = cycleInfo(t, [ev('daytee', '2026-12-09')], '2026-12-10', DEFAULT_SETTINGS); // day 12
+  assert.deepEqual([w1.min, w1.max], [2, 3]);
+  const w3 = cycleInfo(t, [ev('daytee', '2026-12-14')], '2026-12-15', DEFAULT_SETTINGS); // day 17 → weeks 3–4
+  assert.deepEqual([w3.min, w3.max, w3.status], [1, 2, 'window']);
+  const w5 = cycleInfo(t, [ev('daytee', '2026-12-28')], '2026-12-29', DEFAULT_SETTINGS); // day 31
+  assert.deepEqual([w5.min, w5.max, w5.status], [1, 1, 'due']);
+});
+
+test('unknown last date', () => {
+  assert.equal(cycleInfo(byId.facetowel, [], '2026-11-28', DEFAULT_SETTINGS).status, 'unknown');
+});
+
+// ── After N–M uses ──────────────────────────────────────────────
+
+test('bath towel: use count resets on change', () => {
+  const t = byId.bathtowel;
+  let events = [ev('bathtowel', '2026-11-28', 'use'), ev('bathtowel', '2026-11-30', 'use'), ev('bathtowel', '2026-12-01', 'use')];
+  assert.deepEqual(usesInfo(t, events), { count: 3, lastDoneDate: null, status: 'window' });
+  events = [...events, ev('bathtowel', '2026-12-02', 'use')];
+  assert.equal(usesInfo(t, events).status, 'due');
+  events = [...events, ev('bathtowel', '2026-12-02', 'done')];
+  assert.equal(usesInfo(t, events).count, 0);
+  assert.equal(usesInfo(t, events).status, 'early');
+});
+
+// ── Care score ──────────────────────────────────────────────────
+
+const S = { ...DEFAULT_SETTINGS, startedAt: '2026-11-28' };
+// Minimal set: daily face wash + bedding every 7–14 days + retinol Tue/Fri
+const mini = [
+  { id: 'wash', name: 'Wash', kind: 'daily', group: 'evening' },
+  { id: 'bedding', name: 'Bedding', kind: 'cycle', earlyBonus: true, lastDate: '2026-11-28', steps: [{ label: 'Change', min: 7, max: 14 }] },
+  { id: 'retinol', name: 'Retinol', kind: 'weekly', days: [2, 5], group: 'evening' },
+];
+const washDays = (from, n) => Array.from({ length: n }, (_, i) => ev('wash', addDays(from, i)));
+
+test('score: a clean week, nothing done yet today → 70', () => {
+  // washed 28.11–04.12; retinol on Tue 01.12 and Fri 04.12
+  const events = [...washDays('2026-11-28', 7), ev('retinol', '2026-12-01'), ev('retinol', '2026-12-04')];
+  const sc = careScore(mini, events, '2026-12-05', S);
+  assert.equal(sc.score, 70);
+  assert.equal(sc.todayItems.length, 1);
+});
+
+test('score: everything done today → 100', () => {
+  const events = [...washDays('2026-11-28', 8), ev('retinol', '2026-12-01'), ev('retinol', '2026-12-04')];
+  assert.equal(careScore(mini, events, '2026-12-05', S).score, 100);
+});
+
+test('score: bedding changed early → above 100', () => {
+  const events = [...washDays('2026-11-28', 8), ev('retinol', '2026-12-01'), ev('retinol', '2026-12-04'), ev('bedding', '2026-12-05')];
+  const sc = careScore(mini, events, '2026-12-05', S);
+  assert.equal(sc.bonus, 7); // day 7 of 7–14 → 7 days before the deadline
+  assert.equal(sc.score, 107);
+});
+
+test('score: retinol on the wrong day → violation, no bonus', () => {
+  const events = [...washDays('2026-11-28', 8), ev('retinol', '2026-12-01'), ev('retinol', '2026-12-03'), ev('bedding', '2026-12-05')];
+  const sc = careScore(mini, events, '2026-12-05', S);
+  assert.equal(sc.violations.length, 1);
+  assert.equal(sc.bonus, 0);
+  assert.ok(sc.score < 100);
+});
+
+test('score: a missed Tuesday retinol lowers “usual”', () => {
+  const events = [...washDays('2026-11-28', 7), ev('retinol', '2026-12-04')];
+  const sc = careScore(mini, events, '2026-12-05', S);
+  assert.ok(sc.base < 70 && sc.base > 60, String(sc.base));
+});
+
+test('score: days before the app was first used are ignored', () => {
+  const sc = careScore(mini, [], '2026-11-28', S);
+  assert.equal(sc.pastDays, 0);
+  assert.equal(sc.score, 70);
+});
+
+test('overdue bedding becomes required', () => {
+  const items = dayRequired(mini, [], '2026-12-12', S); // 14 days
+  assert.ok(items.some((x) => x.t.id === 'bedding'));
+});
+
+// ── Cycle and pads ──────────────────────────────────────────────
+
+test('cycle: day number and prediction from the average length', () => {
+  const periods = [{ start: '2026-10-01', end: '2026-10-05' }, { start: '2026-10-31', end: '2026-11-04' }];
+  const ps = periodStatus(periods, '2026-11-28', { cycleLength: 28, periodLength: 5 });
+  assert.equal(ps.dayOfCycle, 29);
+  assert.equal(ps.avg, 30);
+  assert.equal(ps.nextStart, '2026-11-30');
+  assert.equal(ps.daysToNext, 2);
+  assert.equal(ps.inPeriod, false);
+});
+
+test('cycle: with no end logged, a period lasts at most the usual length + 3 days', () => {
+  const periods = [{ start: '2026-11-20' }];
+  assert.equal(periodStatus(periods, '2026-11-27', { periodLength: 5 }).inPeriod, true); // day 8
+  assert.equal(periodStatus(periods, '2026-11-28', { periodLength: 5 }).inPeriod, false); // day 9
+});
+
+test('“only during period” tasks and hourly pads', () => {
+  const pad = byId.pad;
+  const ctxOn = { ...DEFAULT_SETTINGS, periods: [{ start: '2026-11-27' }] };
+  const ctxOff = { ...DEFAULT_SETTINGS, periods: [] };
+  assert.equal(isScheduled(byId.intimate, '2026-11-28', ctxOn), true);
+  assert.equal(isScheduled(byId.intimate, '2026-11-28', ctxOff), false);
+  const t0 = Date.parse('2026-11-28T08:00:00');
+  const events = [{ id: 'x', taskId: 'pad', date: '2026-11-28', type: 'done', ts: t0 }];
+  assert.equal(hoursInfo(pad, events, t0 + 3 * 3600000).status, 'early');
+  assert.equal(hoursInfo(pad, events, t0 + 5 * 3600000).status, 'window');
+  assert.equal(hoursInfo(pad, events, t0 + 7 * 3600000).status, 'overdue');
+  const due = careScore(tasks, events, '2026-11-28', ctxOn, t0 + 7 * 3600000).todayItems.some((x) => x.t.id === 'pad');
+  const notDue = careScore(tasks, events, '2026-11-28', ctxOff, t0 + 7 * 3600000).todayItems.some((x) => x.t.id === 'pad');
+  assert.deepEqual([due, notDue], [true, false]);
+});
