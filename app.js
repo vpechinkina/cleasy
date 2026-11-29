@@ -3,9 +3,10 @@ import {
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE,
 } from './engine.js';
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
+import { faceSvg, PAINTS } from './face.js';
 
 const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.2'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-11-29.3'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 
@@ -26,7 +27,10 @@ function load() {
     if (raw) s = JSON.parse(raw);
   } catch (e) { /* empty or unavailable: start fresh */ }
   if (!s || !Array.isArray(s.tasks)) s = freshState();
+  // Data from before the intro existed: don't ask again if the profile was already filled in
+  const askedBefore = s.settings && 'introDone' in s.settings;
   s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
+  if (!askedBefore) s.settings.introDone = Boolean(s.settings.skinType || (s.events || []).length);
   s.events = s.events || [];
   s.periods = s.periods || [];
   s.products = s.products || [];
@@ -103,7 +107,7 @@ function calendarDay() {
 }
 /** Settings + periods: the context schedules are evaluated in. */
 const ctx = () => ({ ...state.settings, periods: state.periods });
-const view = { tab: 'today', taskId: null, draft: null, product: null, notes: new Set() };
+const view = { tab: 'today', taskId: null, draft: null, product: null, notes: new Set(), intro: null };
 
 const byId = () => Object.fromEntries(state.tasks.map((t) => [t.id, t]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -670,30 +674,13 @@ function applyKindDefaults(t) {
 
 function renderSettings() {
   const s = state.settings;
-  const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('');
   const periods = [...state.periods].sort((a, b) => (a.start < b.start ? 1 : -1));
   return `<header class="top"><div class="date">Settings</div></header>
   <form id="settings" class="form">
     <section class="section"><h2>Profile</h2>
-      <div class="form">
-        <div class="two">
-          ${field('Age', num('age', s.age ?? '', 1))}
-          ${field('Skin type', `<select name="skinType"><option value="">—</option>${opt(SKIN_TYPES, s.skinType)}</select>`)}
-        </div>
-        <div data-show="combination"${s.skinType === 'combination' ? '' : ' hidden'}>
-          <div class="field"><span>Skin type by zone</span>
-            <div class="zones">${Object.entries(SKIN_ZONES).map(([z, label]) => `<label class="zone"><span>${label}</span>
-              <select name="zone-${z}"><option value="">—</option>${Object.entries(SKIN_TYPES).filter(([k]) => k !== 'combination')
-                .map(([k, v]) => `<option value="${k}"${s.skinZones?.[z] === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`).join('')}
-            </div>
-          </div>
-        </div>
-        <label class="chip"><input type="checkbox" name="hasAllergies"${s.hasAllergies ? ' checked' : ''}> I have allergies</label>
-        <div data-show="allergies"${s.hasAllergies ? '' : ' hidden'}>
-          ${field('Allergic to', `<textarea name="allergies" rows="2">${esc(s.allergies)}</textarea>`)}
-        </div>
+      ${renderProfileCard()}
+      <div class="form" style="margin:12px 0 0">
         ${field('Other notes about my skin', `<textarea name="notes" rows="3" placeholder="what dried it out, what worked, …">${esc(s.notes)}</textarea>`)}
-        <label class="chip"><input type="checkbox" name="noBra"${s.noBra ? ' checked' : ''}> I don’t wear a bra</label>
       </div>
     </section>
     <section class="section"><h2>Plan and cycle</h2>
@@ -817,13 +804,309 @@ async function enableReminders() {
   await checkReminders();
 }
 
+// ── Intro (first launch; can be run again from Settings) ────────
+
+const INTRO_STEPS = ['welcome', 'skin', 'allergies', 'about', 'done'];
+const COMMON_ALLERGENS = ['Fragrance', 'Essential oils', 'Lanolin', 'Parabens', 'Nickel', 'Latex', 'Alcohol'];
+const ZONE_ORDER = Object.keys(SKIN_ZONES);
+
+/** Skin type from the painted zones: one type everywhere → that type; several → combination. */
+function skinTypeOf(zones) {
+  const types = [...new Set(Object.values(zones).filter(Boolean))];
+  if (!types.length) return '';
+  return types.length === 1 ? types[0] : 'combination';
+}
+
+/** Zone map from saved settings (a single skin type means every zone has it). */
+function zonesFromSettings(s) {
+  const base = s.skinType && s.skinType !== 'combination' ? s.skinType : '';
+  return Object.fromEntries(ZONE_ORDER.map((z) => [z, s.skinZones?.[z] || base]));
+}
+
+function startIntro(step = 0, returnTo = 'today') {
+  const s = state.settings;
+  const zones = zonesFromSettings(s);
+  const filled = Object.values(zones).filter(Boolean);
+  view.intro = {
+    step, dir: 1, returnTo, brush: null,
+    // “Same all over” unless the saved zones already differ
+    mode: new Set(filled).size > 1 ? 'zones' : 'all',
+    d: {
+      zones,
+      age: s.age ?? '',
+      hasAllergies: s.hasAllergies ? true : (s.allergies ? true : (s.introDone ? false : null)),
+      allergies: s.allergies || '',
+      noBra: s.introDone ? Boolean(s.noBra) : null,
+    },
+  };
+  view.tab = 'intro';
+}
+
+const skinLabel = (t) => SKIN_TYPES[t] || 'Not set';
+const allergyList = (txt) => txt.split(',').map((x) => x.trim()).filter(Boolean);
+
+function introSkinHint(it) {
+  if (it.mode === 'all') return 'Tap a type to colour the whole face.';
+  if (it.brush) return `Painting <b>${esc(skinLabel(it.brush))}</b>: tap zones. Tap a painted one again to clear it.`;
+  return 'Tap a zone to change it, or pick a colour and paint.';
+}
+
+function renderIntro() {
+  const it = view.intro;
+  const d = it.d;
+  const name = INTRO_STEPS[it.step];
+  const dots = INTRO_STEPS.slice(1, -1).map((_, i) => `<i class="${i + 1 < it.step ? 'past' : i + 1 === it.step ? 'now' : ''}"></i>`).join('');
+  const nav = (next = 'Next', canSkip = true) => `<div class="intro-nav">
+    <button class="btn quiet" data-action="intro-back">Back</button>
+    ${canSkip ? '<button class="link quiet-link" data-action="intro-next" data-id="skip">Skip</button>' : ''}
+    <button class="btn primary" data-action="intro-next">${next}</button>
+  </div>`;
+  let body = '';
+  if (name === 'welcome') {
+    body = `<div class="intro-hero">
+      <div class="drop" aria-hidden="true"><img src="icons/icon.svg" alt=""></div>
+      <h1>Hi! I’m Cleasy</h1>
+      <p>I keep track of your skincare and hygiene and tell you what to do today.</p>
+      <p class="sub">Three quick questions about you first. Everything can be changed later in Settings.</p>
+    </div>
+    <div class="intro-nav center">
+      <button class="btn primary big" data-action="intro-next">Let’s start</button>
+      <button class="link quiet-link" data-action="intro-finish">Skip for now</button>
+    </div>`;
+  } else if (name === 'skin') {
+    const type = skinTypeOf(d.zones);
+    body = `<h1>What’s your skin like?</h1>
+    <div class="seg" role="tablist">
+      <button role="tab" data-action="skin-mode" data-id="all" class="${it.mode === 'all' ? 'on' : ''}">Same all over</button>
+      <button role="tab" data-action="skin-mode" data-id="zones" class="${it.mode === 'zones' ? 'on' : ''}">Different by zone</button>
+    </div>
+    <div class="face-wrap">${faceSvg(d.zones, SKIN_ZONES, { interactive: true })}
+      <div class="face-type" data-type="${type}">${type ? skinLabel(type) : 'Not set yet'}</div>
+    </div>
+    <div class="paints">${PAINTS.map((p) => `<button class="paint${it.brush === p ? ' on' : ''}" data-action="paint" data-id="${p}" data-type="${p}">
+      <span class="sw"></span>${esc(SKIN_TYPES[p])}</button>`).join('')}
+      <button class="paint clear" data-action="paint" data-id="">Not sure</button>
+    </div>
+    <p class="sub hint" id="skin-hint">${introSkinHint(it)}</p>
+    <ul class="zone-list"${it.mode === 'all' ? ' hidden' : ''}>${ZONE_ORDER.map((z) => `<li role="button" tabindex="0" data-action="zone" data-id="${z}" data-type="${d.zones[z] || ''}">
+      <span class="sw"></span><span>${esc(SKIN_ZONES[z])}</span><b>${esc(skinLabel(d.zones[z]))}</b></li>`).join('')}</ul>
+    ${nav()}`;
+  } else if (name === 'allergies') {
+    const picked = new Set(allergyList(d.allergies).map((x) => x.toLowerCase()));
+    body = `<h1>Any allergies?</h1>
+    <p class="sub">So you can keep them in mind when choosing products.</p>
+    <div class="cards">
+      <button class="card-opt${d.hasAllergies === false ? ' on' : ''}" data-action="intro-set" data-id="hasAllergies" data-value="no">
+        <span class="emo" aria-hidden="true">🌿</span><b>No allergies</b><span class="sub">that I know of</span></button>
+      <button class="card-opt${d.hasAllergies ? ' on' : ''}" data-action="intro-set" data-id="hasAllergies" data-value="yes">
+        <span class="emo" aria-hidden="true">⚠️</span><b>Yes, I have</b><span class="sub">let me list them</span></button>
+    </div>
+    <div class="reveal${d.hasAllergies ? ' open' : ''}">
+      <div class="chips">${COMMON_ALLERGENS.map((a) => `<button class="chip tap${picked.has(a.toLowerCase()) ? ' on' : ''}" data-action="allergen" data-id="${a}">${a}</button>`).join('')}</div>
+      ${field('Allergic to', `<textarea data-intro="allergies" rows="2" placeholder="e.g. fragrance, nickel">${esc(d.allergies)}</textarea>`)}
+    </div>
+    ${nav()}`;
+  } else if (name === 'about') {
+    body = `<h1>A bit more about you</h1>
+    ${field('Age', `<input type="number" inputmode="numeric" min="1" max="120" data-intro="age" value="${esc(d.age)}" placeholder="optional">`, 'Some advice changes with age, e.g. when to start retinoids.')}
+    <div class="field"><span>Bra</span>
+      <div class="cards">
+        <button class="card-opt${d.noBra === false ? ' on' : ''}" data-action="intro-set" data-id="noBra" data-value="no">
+          <span class="emo" aria-hidden="true">👙</span><b>I wear one</b><span class="sub">count wears before washing</span></button>
+        <button class="card-opt${d.noBra ? ' on' : ''}" data-action="intro-set" data-id="noBra" data-value="yes">
+          <span class="emo" aria-hidden="true">🕊️</span><b>I don’t</b><span class="sub">hide that counter</span></button>
+      </div>
+    </div>
+    ${nav('Done', false)}`;
+  } else {
+    const type = skinTypeOf(d.zones);
+    const al = d.hasAllergies ? allergyList(d.allergies) : [];
+    body = `<div class="intro-hero">
+      <div class="confetti" aria-hidden="true">${Array.from({ length: 16 }, (_, i) => {
+        const a = (i / 16) * 2 * Math.PI;
+        const r = 90 + (i % 3) * 40;
+        return `<i style="--i:${i};--x:${Math.round(Math.cos(a) * r)}px;--y:${Math.round(Math.sin(a) * r * 0.8 + 40)}px;--r:${i * 67}deg"></i>`;
+      }).join('')}</div>
+      <div class="face-mini">${faceSvg(d.zones, SKIN_ZONES, { id: 'face-done' })}</div>
+      <h1>All set!</h1>
+      <ul class="facts">
+        <li><span>Skin</span><b>${esc(type ? skinLabel(type) : 'not set')}</b></li>
+        <li><span>Allergies</span><b>${d.hasAllergies ? esc(al.join(', ') || 'yes') : d.hasAllergies === false ? 'none' : 'not set'}</b></li>
+        ${d.age ? `<li><span>Age</span><b>${esc(d.age)}</b></li>` : ''}
+        <li><span>Bra counter</span><b>${d.noBra ? 'hidden' : 'on'}</b></li>
+      </ul>
+      <p class="sub">You can run this again any time from Settings.</p>
+    </div>
+    <div class="intro-nav center">
+      <button class="btn primary big" data-action="intro-finish" data-id="save">${it.returnTo === 'settings' ? 'Save' : 'Let’s go'}</button>
+      <button class="link quiet-link" data-action="intro-back">Back</button>
+    </div>`;
+  }
+  // Slide in only when the step changes, not when something on the same step re-renders
+  const anim = it.shown !== it.step;
+  it.shown = it.step;
+  return `<section class="intro${anim ? ' anim' : ''}${it.dir < 0 ? ' back' : ''}" data-step="${name}">
+    ${name !== 'welcome' && name !== 'done' ? `<div class="intro-dots">${dots}</div>` : ''}
+    <div class="intro-step">${body}</div>
+  </section>`;
+}
+
+/** Sync the skin picker on screen with view.intro without re-rendering (so colours animate). */
+function paintUI(cascade = false) {
+  const it = view.intro;
+  const zones = it.d.zones;
+  app.querySelectorAll('.face .z').forEach((g) => {
+    const t = zones[g.dataset.zone] || '';
+    if (g.dataset.type === t) return;
+    const delay = cascade ? `${ZONE_ORDER.indexOf(g.dataset.zone) * 70}ms` : '0ms';
+    g.style.setProperty('--delay', delay);
+    g.dataset.type = t;
+    g.classList.remove('pop');
+    void g.getBBox(); // restart the animation
+    g.classList.add('pop');
+  });
+  app.querySelectorAll('.zone-list li').forEach((li) => {
+    const t = zones[li.dataset.id] || '';
+    li.dataset.type = t;
+    li.querySelector('b').textContent = skinLabel(t);
+  });
+  const type = skinTypeOf(zones);
+  const label = app.querySelector('.face-type');
+  if (label && label.dataset.type !== type) {
+    label.dataset.type = type;
+    label.textContent = type ? skinLabel(type) : 'Not set yet';
+    label.classList.remove('bump'); void label.offsetWidth; label.classList.add('bump');
+  }
+  app.querySelectorAll('.paint').forEach((b) => b.classList.toggle('on', Boolean(b.dataset.id) && b.dataset.id === it.brush));
+  app.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.id === it.mode));
+  const list = app.querySelector('.zone-list');
+  if (list) list.hidden = it.mode === 'all';
+  const hint = app.querySelector('#skin-hint');
+  if (hint) hint.innerHTML = introSkinHint(it);
+}
+
+function finishIntro(saveIt) {
+  const it = view.intro;
+  const s = state.settings;
+  if (saveIt) {
+    const d = it.d;
+    const zones = Object.fromEntries(Object.entries(d.zones).filter(([, v]) => v));
+    Object.assign(s, {
+      skinType: skinTypeOf(zones),
+      skinZones: zones,
+      age: parseInt(d.age, 10) || null,
+      hasAllergies: Boolean(d.hasAllergies),
+      allergies: d.hasAllergies ? d.allergies.trim() : '',
+      noBra: Boolean(d.noBra),
+    });
+    const bra = state.tasks.find((t) => t.id === 'bra');
+    if (bra && d.noBra !== null) bra.enabled = !d.noBra;
+  }
+  s.introDone = true;
+  save();
+  const back = it.returnTo;
+  view.intro = null;
+  go(back);
+}
+
+function renderProfileCard() {
+  const s = state.settings;
+  const zones = zonesFromSettings(s);
+  const al = s.hasAllergies ? (s.allergies || 'yes') : 'none';
+  return `<div class="profile-card">
+    <div class="face-mini small">${faceSvg(zones, SKIN_ZONES, { id: 'face-profile' })}</div>
+    <ul class="facts">
+      <li><span>Skin</span><b>${esc(s.skinType ? skinLabel(s.skinType) : 'not set')}</b></li>
+      <li><span>Allergies</span><b>${esc(al)}</b></li>
+      ${s.age ? `<li><span>Age</span><b>${esc(s.age)}</b></li>` : ''}
+      <li><span>Bra counter</span><b>${s.noBra ? 'hidden' : 'on'}</b></li>
+    </ul>
+    <button type="button" class="btn small" data-action="intro-open">Change</button>
+  </div>`;
+}
+
+const introActions = {
+  'intro-open'() { startIntro(1, 'settings'); window.scrollTo(0, 0); },
+  'intro-next'() {
+    const it = view.intro;
+    it.dir = 1;
+    it.step = Math.min(it.step + 1, INTRO_STEPS.length - 1);
+    window.scrollTo(0, 0);
+  },
+  'intro-back'() {
+    const it = view.intro;
+    if (it.step <= (it.returnTo === 'settings' ? 1 : 0)) { view.intro = null; go(it.returnTo); return 'noop'; }
+    it.dir = -1;
+    it.step -= 1;
+    window.scrollTo(0, 0);
+  },
+  'intro-finish'(id) { finishIntro(id === 'save'); return 'noop'; },
+  'intro-set'(id, el) {
+    const yes = el.dataset.value === 'yes';
+    view.intro.d[id] = yes;
+    app.querySelectorAll(`[data-action=intro-set][data-id=${id}]`).forEach((b) => b.classList.toggle('on', b === el));
+    if (id === 'hasAllergies') {
+      app.querySelector('.reveal')?.classList.toggle('open', yes);
+      if (yes) setTimeout(() => app.querySelector('[data-intro=allergies]')?.focus({ preventScroll: true }), 350);
+    }
+    return 'noop';
+  },
+  allergen(name) {
+    const d = view.intro.d;
+    const list = allergyList(d.allergies);
+    const i = list.findIndex((x) => x.toLowerCase() === name.toLowerCase());
+    if (i >= 0) list.splice(i, 1); else list.push(name);
+    d.allergies = list.join(', ');
+    const ta = app.querySelector('[data-intro=allergies]');
+    if (ta) ta.value = d.allergies;
+    app.querySelector(`.chip[data-id="${name}"]`)?.classList.toggle('on', i < 0);
+    return 'noop';
+  },
+  'skin-mode'(mode) {
+    const it = view.intro;
+    it.mode = mode;
+    it.brush = null;
+    paintUI();
+    return 'noop';
+  },
+  paint(type) {
+    const it = view.intro;
+    const zones = it.d.zones;
+    if (!type) { // “Not sure”: clear everything
+      for (const z of ZONE_ORDER) zones[z] = '';
+      it.brush = null;
+      paintUI(true);
+    } else if (it.mode === 'all') {
+      for (const z of ZONE_ORDER) zones[z] = type;
+      it.brush = type;
+      paintUI(true);
+    } else {
+      it.brush = it.brush === type ? null : type;
+      paintUI();
+    }
+    return 'noop';
+  },
+  zone(z) {
+    const it = view.intro;
+    const zones = it.d.zones;
+    if (it.mode === 'all') { it.mode = 'zones'; it.brush = null; }
+    if (it.brush) zones[z] = zones[z] === it.brush ? '' : it.brush;
+    else zones[z] = PAINTS[(PAINTS.indexOf(zones[z]) + 1) % PAINTS.length];
+    paintUI();
+    return 'noop';
+  },
+};
+
 // ── Rendering and events ────────────────────────────────────────
 
 const app = document.getElementById('app');
 
 function render() {
   let html;
-  if (view.tab === 'edit' && view.draft) html = renderEditor();
+  if (!state.settings.introDone && !view.intro) startIntro();
+  document.body.classList.toggle('intro-on', view.tab === 'intro');
+  if (view.tab === 'intro' && view.intro) html = renderIntro();
+  else if (view.tab === 'edit' && view.draft) html = renderEditor();
   else if (view.tab === 'product' && view.product) html = renderProductEditor();
   else if (view.tab === 'products') html = renderProducts();
   else if (view.tab === 'tasks') html = renderTasks();
@@ -1028,6 +1311,7 @@ const actions = {
   reset() {
     if (!confirm('Erase everything logged and all settings, and start over?')) return 'noop';
     state = freshState();
+    view.intro = null;
     save();
   },
 };
@@ -1035,10 +1319,24 @@ const actions = {
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
-  const fn = actions[el.dataset.action];
+  const fn = actions[el.dataset.action] || introActions[el.dataset.action];
   if (!fn) return;
   e.preventDefault();
   if (fn(el.dataset.id, el) !== 'noop') render();
+});
+
+// Intro text fields are kept in the draft as you type (steps re-render on Next/Back)
+app.addEventListener('input', (e) => {
+  const k = e.target.dataset?.intro;
+  if (k && view.intro) view.intro.d[k] = e.target.value;
+});
+
+// Face zones and other non-button controls: Enter / Space act like a tap
+app.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role=button][data-action]')) {
+    e.preventDefault();
+    e.target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  }
 });
 
 app.addEventListener('change', (e) => {
@@ -1062,12 +1360,6 @@ app.addEventListener('change', (e) => {
     if (el.name === 'skinAll' && el.checked) specific.forEach((x) => { x.checked = false; });
     if (el.name === 'skinTypes' && el.checked) all.checked = false;
     if (!specific.some((x) => x.checked)) all.checked = true;
-    return;
-  }
-  if (el.name === 'skinType' || el.name === 'hasAllergies') {
-    const show = el.name === 'skinType' ? el.value === 'combination' : el.checked;
-    const box = app.querySelector(`[data-show="${el.name === 'skinType' ? 'combination' : 'allergies'}"]`);
-    if (box) box.hidden = !show;
     return;
   }
   if (el.dataset.action === 'kind') {
@@ -1132,22 +1424,13 @@ app.addEventListener('submit', (e) => {
     go('products');
   } else if (e.target.id === 'settings') {
     const fd = new FormData(e.target);
-    const noBra = fd.get('noBra') === 'on';
     Object.assign(state.settings, {
-      age: parseInt(fd.get('age'), 10) || null,
-      skinType: fd.get('skinType') || '',
-      skinZones: Object.fromEntries(Object.keys(SKIN_ZONES).map((z) => [z, fd.get(`zone-${z}`) || '']).filter(([, v]) => v)),
-      hasAllergies: fd.get('hasAllergies') === 'on',
-      allergies: fd.get('allergies') || '',
       notes: fd.get('notes') || '',
-      noBra,
       planStart: fd.get('planStart') || state.settings.planStart,
       dayStart: fd.get('dayStart') || '00:00',
       cycleLength: parseInt(fd.get('cycleLength'), 10) || state.settings.cycleLength,
       periodLength: parseInt(fd.get('periodLength'), 10) || state.settings.periodLength,
     });
-    const bra = state.tasks.find((t) => t.id === 'bra');
-    if (bra) bra.enabled = !noBra;
     save();
     go('today');
   }

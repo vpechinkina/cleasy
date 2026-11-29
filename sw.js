@@ -2,9 +2,9 @@
 // Bump VERSION whenever app files change.
 import { careScore, todayStr } from './engine.js';
 
-const VERSION = 'cleasy-v9';
+const VERSION = 'cleasy-v10';
 const ASSETS = [
-  './', './index.html', './style.css', './app.js', './engine.js', './defaults.js',
+  './', './index.html', './style.css', './app.js', './engine.js', './defaults.js', './face.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

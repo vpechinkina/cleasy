@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   allergies: '',
   notes: '',
   noBra: false,
+  introDone: false, // the first-launch intro (profile questions) was shown
   planStart: null, // set to the first launch date; week-by-week plans count from it
   dayStart: '04:00', // check-offs before this time still count for the previous day
   cycleLength: 28, // approximate; replaced by the real average once there's enough data

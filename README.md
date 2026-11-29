@@ -27,9 +27,10 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Phased plans: the day T-shirt interval tightens week by week on its own.
 - Usage counters: bath towel, bra, jeans.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
-- Profile: age, skin type (for combination skin: a type per zone — forehead, nose, chin, cheeks,
-  under the eyes), allergies, notes,
-  "I don't wear a bra" (hides the bra counter).
+- Intro on first launch (can be run again from Settings → Profile → Change): skin type on a drawn face —
+  one type for the whole face, or paint zones (forehead, nose, chin, cheeks, under the eyes) with a colour
+  or tap a zone to cycle its type; different zones make it combination skin. Then allergies (with common
+  allergens to tap), age and "I don't wear a bra" (hides the bra counter). Skin notes stay in Settings.
 - Products library with types (cleanser, toner, moisturizer, retinoid, SPF, …) and the skin types they suit,
   kept in sync with the routine:
   a product's "Used in" and a task's "Products" are the same link; a new product is attached to the
