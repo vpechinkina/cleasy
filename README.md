@@ -34,6 +34,8 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
   kept in sync with the routine:
   a product's "Used in" and a task's "Products" are the same link; a new product is attached to the
   matching step by type, and a step that was off is turned on.
+- Each task lists the product types it uses (a moisturizer step takes moisturizers, not toners;
+  clothes take none), so only fitting products are offered on both sides.
 - SPF can be skipped with a reason ("not sunny", "staying in"); the first "staying in" shows a one-time
   note about UVA through windows.
 - "How to apply" per task: wet with water first, how many minutes to leave on, rinse off.
@@ -48,7 +50,10 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
   Works only in the installed Android app; the phone picks the time.
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
 - Custom day start (default 04:00): late-night check-offs count for the previous day.
-- Backup to a file and restore from it.
+- Backup to a file and restore from it. Saved data picks up new default fields and renamed
+  default wording on load, without touching what the user changed.
+- Updates: the service worker revalidates files with the server and the app reloads once when a
+  new version takes over; the version is shown at the bottom of Settings.
 
 Ideas for later are in [BACKLOG.md](BACKLOG.md).
 

@@ -5,6 +5,7 @@ import {
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
+const APP_VERSION = '2026-11-29.1'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 
@@ -41,6 +42,25 @@ function load() {
     const d = defaults[t.id];
     if (!d) continue;
     for (const k of Object.keys(d)) if (!(k in t)) t[k] = clone(d[k]);
+  }
+  // Custom tasks from before per-task product types: infer them from the products already attached
+  for (const t of s.tasks) {
+    if (Array.isArray(t.productTypes)) continue;
+    t.productTypes = [...new Set((t.products || [])
+      .map((id) => s.products.find((p) => p.id === id)?.type).filter(Boolean))];
+  }
+  // Old default wording that was renamed later; changed only if the user still has the old text
+  const RENAMES = {
+    underwear: { name: ['Clean underwear', 'Change underwear'] },
+    socks: { name: ['Clean socks', 'Change socks'] },
+    sleeptee: { step: ['Change', 'Put in the laundry'] },
+    daytee: { step: ['Change', 'Put in the laundry'] },
+  };
+  for (const t of s.tasks) {
+    const r = RENAMES[t.id];
+    if (!r) continue;
+    if (r.name && t.name === r.name[0]) t.name = r.name[1];
+    if (r.step && t.steps) for (const st of t.steps) if (st.label === r.step[0]) st.label = r.step[1];
   }
   // Default tasks added in later app versions show up automatically (unless the user deleted them)
   const have = new Set(s.tasks.map((t) => t.id));
@@ -150,6 +170,8 @@ function scheduleSummary(t) {
 
 // ── Today screen ────────────────────────────────────────────────
 
+/** Whether a task can use products of this type (older custom tasks without a list accept any). */
+const accepts = (t, type) => !Array.isArray(t.productTypes) || t.productTypes.includes(type);
 const productsOf = (t) => (t.products || []).map((id) => state.products.find((p) => p.id === id)).filter(Boolean);
 
 /** Short “how to” line: products, water first, how long to leave on, rinse off. */
@@ -516,14 +538,7 @@ function renderEditor() {
       ${field('How often', `<select name="kind" data-action="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}"${k === t.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
     </div>
     ${specific}
-    ${field('Products', state.products.length
-      ? `<div class="chips">${state.products.map((p) => `<label class="chip"><input type="checkbox" name="products" value="${p.id}"${(t.products || []).includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`
-      : '<small>No products yet — add them in the Products tab.</small>')}
-    <details class="field"${t.waterBefore || t.leaveMin || t.rinseAfter ? ' open' : ''}><summary>How to apply</summary>
-      <label class="chip"><input type="checkbox" name="waterBefore"${t.waterBefore ? ' checked' : ''}> wet with water first</label>
-      <div class="minirow"><label>leave on ${num('leaveMin', t.leaveMin || '', 0)} min</label></div>
-      <label class="chip"><input type="checkbox" name="rinseAfter"${t.rinseAfter ? ' checked' : ''}> rinse off afterwards</label>
-    </details>
+    ${productSection(t)}
     ${rulesHtml}
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
     ${t.kind === 'cycle' || t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
@@ -534,6 +549,25 @@ function renderEditor() {
     <div class="actions"><button class="btn primary" type="submit">Save</button>
       ${isNew ? '' : '<button type="button" class="btn danger quiet" data-action="delete">Delete</button>'}</div>
   </form>${status}`;
+}
+
+function productSection(t) {
+  const types = Array.isArray(t.productTypes) ? t.productTypes : Object.keys(PRODUCT_TYPES);
+  const typeChips = `<details class="field"${types.length ? '' : ' open'}><summary>Product types it uses${types.length ? `: ${esc(types.map((k) => PRODUCT_TYPES[k]).join(', '))}` : ': none'}</summary>
+    <div class="chips">${Object.entries(PRODUCT_TYPES).map(([k, v]) =>
+      `<label class="chip"><input type="checkbox" name="productTypes" value="${k}" data-action="product-types"${types.includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>
+    <small>Leave all unticked for tasks without products, like changing clothes.</small></details>`;
+  if (!types.length) return typeChips;
+  const fitting = state.products.filter((p) => types.includes(p.type));
+  return `${typeChips}
+    ${field('Products', fitting.length
+      ? `<div class="chips">${fitting.map((p) => `<label class="chip"><input type="checkbox" name="products" value="${p.id}"${(t.products || []).includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>`
+      : `<small>No products of these types yet — add them in the Products tab.</small>`)}
+    <details class="field"${t.waterBefore || t.leaveMin || t.rinseAfter ? ' open' : ''}><summary>How to apply</summary>
+      <label class="chip"><input type="checkbox" name="waterBefore"${t.waterBefore ? ' checked' : ''}> wet with water first</label>
+      <div class="minirow"><label>leave on ${num('leaveMin', t.leaveMin || '', 0)} min</label></div>
+      <label class="chip"><input type="checkbox" name="rinseAfter"${t.rinseAfter ? ' checked' : ''}> rinse off afterwards</label>
+    </details>`;
 }
 
 function collectForm() {
@@ -548,7 +582,12 @@ function collectForm() {
   t.during = fd.get('during') === 'on' ? 'period' : null;
   if (t.kind === 'cycle' || t.kind === 'uses') t.earlyBonus = fd.get('earlyBonus') === 'on';
   const n = (k, d) => { const v = parseInt(fd.get(k), 10); return Number.isFinite(v) ? v : d; };
-  t.products = fd.getAll('products');
+  t.productTypes = fd.getAll('productTypes');
+  // keep only products of the allowed types
+  t.products = fd.getAll('products').filter((id) => {
+    const p = state.products.find((x) => x.id === id);
+    return p && t.productTypes.includes(p.type);
+  });
   if (t.kind === 'cycle' && t.id !== 'shower') t.withShower = fd.get('withShower') === 'on';
   if (t.kind === 'uses') t.autoUse = fd.get('autoUse') === 'on' ? 'shower' : null;
   t.waterBefore = fd.get('waterBefore') === 'on';
@@ -652,7 +691,8 @@ function renderSettings() {
       <label class="btn">Load backup<input type="file" accept="application/json,.json" data-action="import" hidden></label>
     </div>
     <div class="actions"><button class="btn danger quiet" data-action="reset">Reset everything</button></div>
-  </section>`;
+  </section>
+  <p class="sub version">Cleasy version ${APP_VERSION}</p>`;
 }
 
 // ── Products ────────────────────────────────────────────────────
@@ -683,10 +723,10 @@ function renderProductEditor() {
     ${field('Suits skin types', `<div class="chips"><label class="chip"><input type="checkbox" name="skinAll"${(p.skinTypes || []).length ? '' : ' checked'}> All</label>${Object.entries(SKIN_TYPES).map(([k, v]) =>
       `<label class="chip"><input type="checkbox" name="skinTypes" value="${k}"${(p.skinTypes || []).includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>`)}
     ${field('Note', `<textarea name="note" rows="4" placeholder="active ingredients, where to buy, how to use">${esc(p.note || '')}</textarea>`)}
-    ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.kind !== 'once').map((t) => {
+    ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.kind !== 'once' && accepts(t, p.type)).map((t) => {
       const on = isNew ? (p.usedIn || []).includes(t.id) : (t.products || []).includes(p.id);
       return `<label class="chip"><input type="checkbox" name="usedIn" value="${t.id}"${on ? ' checked' : ''}> ${esc(t.name)}${t.enabled === false ? ' (off)' : ''}</label>`;
-    }).join('')}</div>`, 'A step that is off gets turned on when you attach a product to it.')}
+    }).join('') || '<small>No task uses this type yet. Allow it in a task’s “Product types it uses”.</small>'}</div>`, 'A step that is off gets turned on when you attach a product to it.')}
     <div class="actions"><button class="btn primary" type="submit">Save</button>
       ${isNew ? '' : '<button type="button" class="btn danger quiet" data-action="delete-product">Delete</button>'}</div>
   </form>`;
@@ -821,7 +861,7 @@ const actions = {
   note(id) { view.notes.has(id) ? view.notes.delete(id) : view.notes.add(id); },
   edit(id) { openEditor(byId()[id]); return 'noop'; },
   new() {
-    openEditor({ id: 'c-' + uid(), name: '', group: 'other', kind: 'cycle', steps: [{ label: 'Do it', min: 7, max: 7 }], note: '' });
+    openEditor({ id: 'c-' + uid(), name: '', group: 'other', kind: 'cycle', steps: [{ label: 'Do it', min: 7, max: 7 }], note: '', productTypes: [] });
     return 'noop';
   },
   back() { go('tasks'); return 'noop'; },
@@ -948,9 +988,17 @@ app.addEventListener('click', (e) => {
 
 app.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.form?.id === 'product' && el.name === 'type' && !state.products.some((x) => x.id === view.product.id)) {
-    const suggested = PRODUCT_TASK[el.value];
-    app.querySelectorAll('#product [name=usedIn]').forEach((cb) => { cb.checked = cb.value === suggested; });
+  if (el.form?.id === 'product' && el.name === 'type') {
+    const fd = new FormData(el.form);
+    const p = view.product;
+    Object.assign(p, { name: fd.get('name') || '', type: el.value, note: fd.get('note') || '', skinTypes: fd.getAll('skinTypes') });
+    if (!state.products.some((x) => x.id === p.id)) p.usedIn = PRODUCT_TASK[el.value] ? [PRODUCT_TASK[el.value]] : [];
+    render();
+    return;
+  }
+  if (el.dataset.action === 'product-types') {
+    collectForm();
+    render();
     return;
   }
   if (el.form?.id === 'product' && (el.name === 'skinAll' || el.name === 'skinTypes')) {
@@ -1065,7 +1113,15 @@ setInterval(checkNewDay, 60000);
 
 try { navigator.storage?.persist?.(); } catch { /* not critical */ }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('./sw.js', { type: 'module' })
+  // When a new version takes over, reload once so the new files are actually used
+  let reloading = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { type: 'module', updateViaCache: 'none' })
     .then(() => checkReminders()).then(() => view.tab === 'settings' && render())
     .catch(() => { reminders.status = 'no-sw'; });
 } else {

@@ -198,3 +198,5 @@ details.field[open] { gap: 8px; }
 .zones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .zone { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
 .zone select { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+
+.version { text-align: center; margin: 24px 0 8px; font-size: .8rem; }

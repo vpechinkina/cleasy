@@ -2,14 +2,17 @@
 // Bump VERSION whenever app files change.
 import { careScore, todayStr } from './engine.js';
 
-const VERSION = 'cleasy-v7';
+const VERSION = 'cleasy-v8';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './engine.js', './defaults.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache (GitHub Pages lets it keep files for 10 minutes)
+  e.waitUntil(caches.open(VERSION)
+    .then((c) => c.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -21,11 +24,12 @@ self.addEventListener('activate', (e) => {
 });
 
 // Network first (so updates arrive right away), cache when offline.
+// cache: 'no-cache' makes the browser revalidate with the server instead of reusing a stale copy.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(req, copy));

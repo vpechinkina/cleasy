@@ -89,10 +89,12 @@ export const KINDS = {
   once: 'Once',
 };
 
+// productTypes: which product types a task can use ([] = no products, e.g. clothes).
 export const DEFAULT_TASKS = [
   // ── Evening routine ───────────────────────────────────────────
   {
     id: 'wash',
+    productTypes: ['cleanser'],
     name: 'Cleanse face',
     group: 'evening',
     kind: 'daily',
@@ -103,6 +105,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'mask',
+    productTypes: ['exfoliant'],
     name: 'Exfoliating mask',
     group: 'evening',
     kind: 'weekly',
@@ -116,6 +119,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'tonic',
+    productTypes: ['toner'],
     name: 'Toner',
     group: 'evening',
     kind: 'daily',
@@ -126,6 +130,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'cream',
+    productTypes: ['moisturizer', 'eye'],
     name: 'Moisturizer',
     group: 'evening',
     kind: 'daily',
@@ -133,6 +138,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'retinol',
+    productTypes: ['retinoid', 'serum'],
     name: 'Retinoid',
     group: 'evening',
     kind: 'weekly',
@@ -146,6 +152,7 @@ export const DEFAULT_TASKS = [
   // ── Morning ──────────────────────────────────────────────────
   {
     id: 'spf',
+    productTypes: ['spf'],
     name: 'SPF',
     group: 'morning',
     kind: 'daily',
@@ -163,12 +170,13 @@ export const DEFAULT_TASKS = [
   },
 
   // ── Every day ────────────────────────────────────────────────
-  { id: 'underwear', name: 'Clean underwear', group: 'daily', kind: 'daily' },
-  { id: 'socks', name: 'Clean socks', group: 'daily', kind: 'daily' },
+  { id: 'underwear', name: 'Change underwear', group: 'daily', kind: 'daily', productTypes: [] },
+  { id: 'socks', name: 'Change socks', group: 'daily', kind: 'daily', productTypes: [] },
 
   // ── Hair ─────────────────────────────────────────────────────
   {
     id: 'hair',
+    productTypes: ['shampoo', 'dandruff', 'conditioner'],
     name: 'Hair wash',
     group: 'hair',
     kind: 'cycle',
@@ -180,6 +188,7 @@ export const DEFAULT_TASKS = [
   // ── Bed ──────────────────────────────────────────────────────
   {
     id: 'pillowcase',
+    productTypes: [],
     name: 'Pillowcase',
     group: 'bed',
     kind: 'cycle',
@@ -192,6 +201,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'bedding',
+    productTypes: [],
     name: 'Sheet and duvet cover',
     group: 'bed',
     kind: 'cycle',
@@ -203,6 +213,7 @@ export const DEFAULT_TASKS = [
   // ── Towels ───────────────────────────────────────────────────
   {
     id: 'facetowel',
+    productTypes: [],
     name: 'Face towel',
     group: 'towels',
     kind: 'cycle',
@@ -211,6 +222,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'bathtowel',
+    productTypes: [],
     name: 'Bath towel',
     group: 'towels',
     kind: 'uses',
@@ -225,6 +237,7 @@ export const DEFAULT_TASKS = [
   // ── Clothes ──────────────────────────────────────────────────
   {
     id: 'sleeptee',
+    productTypes: [],
     name: 'Sleep T-shirt',
     group: 'clothes',
     kind: 'cycle',
@@ -234,6 +247,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'daytee',
+    productTypes: [],
     name: 'Day T-shirt',
     group: 'clothes',
     kind: 'cycle',
@@ -243,6 +257,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'bra',
+    productTypes: [],
     name: 'Bra',
     group: 'clothes',
     kind: 'uses',
@@ -253,6 +268,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'jeans',
+    productTypes: [],
     name: 'Jeans',
     group: 'clothes',
     kind: 'uses',
@@ -265,6 +281,7 @@ export const DEFAULT_TASKS = [
   // ── Period (shown only during a period) ───────────────────────
   {
     id: 'pad',
+    productTypes: [],
     name: 'Change pad',
     group: 'period',
     kind: 'hours',
@@ -275,6 +292,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'intimate',
+    productTypes: ['body', 'other'],
     name: 'Intimate wash',
     group: 'period',
     kind: 'daily',
@@ -285,6 +303,7 @@ export const DEFAULT_TASKS = [
   // ── Body ─────────────────────────────────────────────────────
   {
     id: 'shower',
+    productTypes: ['bodywash', 'body'],
     name: 'Shower',
     group: 'body',
     kind: 'cycle',
@@ -293,6 +312,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'depilation',
+    productTypes: ['body', 'other'],
     name: 'Hair removal',
     group: 'body',
     kind: 'cycle',
