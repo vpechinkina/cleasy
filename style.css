@@ -252,7 +252,7 @@ details.field[open] { gap: 8px; }
 .three.no-midday { grid-template-columns: repeat(2, 1fr); }
 
 /* Task emoji */
-.emo { display: inline-block; width: 1.5em; margin-right: 4px; text-align: center; font-style: normal; }
+.emo { display: inline-block; min-width: 1.5em; margin-right: 4px; text-align: center; font-style: normal; }
 .namerow { display: grid; grid-template-columns: 4.5rem 1fr; gap: 10px; }
 .namerow input[name=icon] { text-align: center; font-size: 1.2rem; padding: 6px; }
 
@@ -265,3 +265,14 @@ details.field[open] { gap: 8px; }
 .guide-body td:last-child, .guide-body th:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .seg { flex-wrap: wrap; }
 .cyclecard .actions { margin-top: 0; justify-content: flex-end; }
+
+/* Settings categories */
+.subtabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 16px; padding: 0 16px 4px; scrollbar-width: none; }
+.subtabs button {
+  flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+  padding: 6px 14px; font-weight: 600; font-size: .9rem; color: var(--muted); cursor: pointer;
+}
+.subtabs button.active { background: var(--accent); border-color: var(--accent); color: var(--card); }
+
+/* Switched-off tasks in All tasks */
+.link-row.muted { opacity: .5; }

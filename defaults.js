@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS = {
   eveningStart: '18:00',
   theme: 'system', // 'system' | 'light' | 'dark'
   emojiTone: '', // skin tone modifier for people emoji ('' = the default yellow)
-  emojiGender: '', // '' (as set) | 'female' | 'male' | 'neutral'
+  emojiGender: 'neutral', // 'neutral' (person) | 'female' | 'male'
   cycleLength: 28, // approximate; replaced by the real average once there's enough data
   periodLength: 5,
 };
@@ -288,6 +288,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'facetowel',
     icon: '😌',
+    order: 10,
     productTypes: [],
     name: 'Face towel',
     group: 'towels',
@@ -298,6 +299,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'handtowel',
     icon: '🤲',
+    order: 20,
     productTypes: [],
     name: 'Hand towel',
     group: 'towels',
@@ -309,6 +311,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'bathtowel',
     icon: '🛁',
+    order: 30,
     productTypes: [],
     name: 'Bath towel',
     group: 'towels',
@@ -325,6 +328,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'sleeptee',
     icon: '🌙',
+    order: 20,
     productTypes: [],
     name: 'Sleep T-shirt',
     group: 'clothes',
@@ -336,6 +340,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'daytee',
     icon: '☀️',
+    order: 10,
     productTypes: [],
     name: 'Day T-shirt',
     group: 'clothes',
@@ -347,6 +352,7 @@ export const DEFAULT_TASKS = [
   {
     id: 'bra',
     icon: '👙',
+    order: 30,
     productTypes: [],
     name: 'Bra',
     group: 'clothes',
@@ -393,16 +399,22 @@ export const DEFAULT_TASKS = [
     steps: [{ label: 'Shower', min: 1, max: 2 }],
     note: 'Tasks marked “do it in the shower” (hair wash, hair removal) are listed with it when they’re due, so they can be done together.',
   },
-  {
-    id: 'depilation',
-    icon: '🪒',
+  // Hair removal, one task per area: all off by default; turn on the ones you do and set your own interval
+  ...[
+    ['depil-legs', '🪒🦵', 'legs', 7, 14],
+    ['depil-underarms', '🪒👕', 'underarms', 3, 7],
+    ['depil-bikini', '🪒👙', 'bikini area', 14, 28],
+    ['depil-arms', '🪒💪', 'arms', 14, 28],
+    ['depil-face', '🪒👄', 'face', 14, 28],
+  ].map(([id, icon, area, min, max], i) => ({
+    id,
+    icon,
     productTypes: ['body', 'other'],
-    name: 'Hair removal',
+    name: `Hair removal: ${area}`,
     group: 'body',
     kind: 'cycle',
+    order: 50 + i,
     enabled: false,
-    withShower: true,
-    steps: [{ label: 'Do it', min: 7, max: 14 }],
-    note: 'Different areas (legs, underarms, bikini) can be separate tasks with their own intervals.',
-  },
+    steps: [{ label: 'Do it', min, max }],
+  })),
 ];

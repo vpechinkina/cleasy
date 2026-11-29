@@ -5,11 +5,12 @@ import {
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.9'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-11-29.11'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 const BRA_MODES = { daily: 'I wear one every day', sometimes: 'Some days', none: 'I don’t wear one' };
-const EMOJI_GENDERS = { '': 'As set', female: '👩 Woman', male: '👨 Man', neutral: '🧑 Neutral' };
+const EMOJI_GENDERS = { neutral: '🧑 Person', female: '👩 Woman', male: '👨 Man' };
+const SETTINGS_CATS = { info: 'Info', clothes: 'Clothes', timings: 'Timings', cycle: 'Cycle', look: 'Look', app: 'App' };
 const THEMES = { system: 'Like the phone', light: '☀ Light', dark: '☾ Dark' };
 
 // ── Storage ─────────────────────────────────────────────────────
@@ -73,6 +74,11 @@ function load() {
     pillowcase: { icon: ['💤', '☁️'] },
     facetowel: { icon: ['🧽', '😌'] },
     hair: { icon: ['💇‍♀️', '👩'] },
+    'depil-legs': { icon: ['🦵', '🪒🦵'] },
+    'depil-underarms': { icon: ['🪒', '🪒👕'] },
+    'depil-bikini': { icon: ['🪒', '🪒👙'] },
+    'depil-arms': { icon: ['💪', '🪒💪'] },
+    'depil-face': { icon: ['👄', '🪒👄'] },
   };
   for (const t of s.tasks) {
     const r = RENAMES[t.id];
@@ -84,6 +90,16 @@ function load() {
   if (!s.removedDefaults.includes('jeans')) {
     s.tasks = s.tasks.filter((t) => t.id !== 'jeans');
     s.removedDefaults.push('jeans');
+  }
+  // One “Hair removal” task became one per area. The old one goes if it was never used;
+  // otherwise it stays, but no longer rides along with the shower.
+  const depil = s.tasks.find((t) => t.id === 'depilation');
+  if (depil) {
+    if (depil.enabled === false && !s.events.some((e) => e.taskId === 'depilation')) {
+      s.tasks = s.tasks.filter((t) => t !== depil);
+    } else {
+      depil.withShower = false;
+    }
   }
   // Default tasks added in later app versions show up automatically (unless the user deleted them)
   const have = new Set(s.tasks.map((t) => t.id));
@@ -242,14 +258,15 @@ function infoBtn(t) {
 /** The task's emoji before its name, if it has one. */
 const ico = (t) => (t.icon ? `<span class="emo" aria-hidden="true">${esc(personalEmoji(t.icon))}</span>` : '');
 
-// People emoji follow the skin tone and gender chosen in Settings (unset = as the task has it)
+// People emoji follow the skin tone and gender chosen in Settings → Look
 const TONES = ['', '🏻', '🏼', '🏽', '🏾', '🏿'];
 const PERSON = { female: '👩', male: '👨', neutral: '🧑' };
 const SIGN = { female: '‍♀️', male: '‍♂️', neutral: '' };
 // activities that come in woman/man versions with a ♀/♂ sign: haircut, massage, sauna, …
 const GENDERED = /^(?:💇|💆|🧖|🙆|🙅|🙋|🤷|🤦|🧏|🙇|🧘|🚶|🏃)/u;
 function personalEmoji(icon) {
-  const { emojiGender: g, emojiTone: tone } = state.settings;
+  const { emojiTone: tone } = state.settings;
+  const g = state.settings.emojiGender || 'neutral';
   let s = icon;
   if (g && PERSON[g]) {
     s = s.replace(/^[🧑👩👨]/u, PERSON[g]);
@@ -473,8 +490,6 @@ function renderToday() {
     section(GROUPS.period, [...periodRows, ...html(routine('period'))]),
     ...partNow,
     section(GROUPS.daily, [...html(routine('daily')), ...wearRows]),
-    // midday turned off: tasks still in that group are just listed
-    parts.includes('midday') ? '' : section(GROUPS.midday, html(routine('midday'))),
     // daily/weekly tasks from other groups, if the user adds any
     ...['hair', 'bed', 'towels', 'clothes', 'body', 'health', 'other'].map((g) => section(GROUPS[g], html(routine(g)))),
     section('Counters', counters),
@@ -526,10 +541,9 @@ function nextStep(items) {
 }
 
 function renderPeriodCard(ps) {
-  // “Started today” with a “not today” that quiets it until tomorrow
-  const startBtn = state.periodNotToday === today()
-    ? '<button class="link" data-action="period-start">started after all</button>'
-    : `<div class="actions"><button class="btn small" data-action="period-start">Started today</button>
+  // “not today” hides the card until the day ends; a start can still be logged in Settings → Cycle
+  if (state.periodNotToday === today() && !ps.inPeriod) return '';
+  const startBtn = `<div class="actions"><button class="btn small" data-action="period-start">Started today</button>
       <button class="link" data-action="period-not-today">not today</button></div>`;
   if (!ps.known) {
     return `<section class="cyclecard"><div class="g-head">🩸 Period</div>${startBtn}</section>`;
@@ -542,7 +556,7 @@ function renderPeriodCard(ps) {
   const when = ps.daysToNext > 0 ? `≈ ${shortDate(ps.nextStart)}, in ${days(ps.daysToNext)}`
     : ps.daysToNext === 0 ? 'expected today' : `was expected ${shortDate(ps.nextStart)}`;
   return `<section class="cyclecard"><div><div class="g-head">Cycle day ${ps.dayOfCycle}</div><div class="sub">Next period ${when}</div></div>
-    ${ps.daysToNext <= 5 ? startBtn : ''}</section>`;
+    ${ps.daysToNext <= 4 && ps.dayOfCycle >= Math.ceil(ps.avg * 2 / 3) ? startBtn : ''}</section>`;
 }
 
 function renderScore(date) {
@@ -627,7 +641,7 @@ const LAUNDRY_GUIDE = `<details class="section guide"><summary><h2>🧺 How ofte
 function renderTasks() {
   const groups = Object.keys(GROUPS).map((g) => {
     const items = state.tasks.filter((t) => t.group === g)
-      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+      .sort((a, b) => (a.enabled === false) - (b.enabled === false) || (a.order ?? 99) - (b.order ?? 99))
       .map((t) => `<li class="row link-row${t.enabled === false ? ' muted' : ''}" data-action="edit" data-id="${t.id}">
         <div class="body"><div class="title">${ico(t)}${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= today() ? ' · paused' : ''}</div>
         <div class="sub">${esc(scheduleSummary(t))}</div></div><span class="chev">›</span></li>`);
@@ -746,7 +760,7 @@ function renderEditor() {
 
 function productSection(t) {
   const types = Array.isArray(t.productTypes) ? t.productTypes : Object.keys(PRODUCT_TYPES);
-  const typeChips = `<details class="field"${types.length ? '' : ' open'}><summary>Product types it uses${types.length ? `: ${esc(types.map((k) => PRODUCT_TYPES[k]).join(', '))}` : ': none'}</summary>
+  const typeChips = `<details class="field" data-key="ptypes"${view.open.has('ptypes') ? ' open' : ''}><summary>Product types it uses${types.length ? `: ${esc(types.map((k) => PRODUCT_TYPES[k]).join(', '))}` : ': none'}</summary>
     <div class="chips">${Object.entries(PRODUCT_TYPES).map(([k, v]) =>
       `<label class="chip"><input type="checkbox" name="productTypes" value="${k}" data-action="product-types"${types.includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>
     <small>Leave all unticked for tasks without products, like changing clothes.</small></details>`;
@@ -829,10 +843,14 @@ function renderSettings() {
   const s = state.settings;
   const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('');
   const periods = [...state.periods].sort((a, b) => (a.start < b.start ? 1 : -1));
+  const cat = view.settingsCat || 'info';
+  // Every category stays in the page (one form, one Save); the tabs only show one at a time
+  const part = (key, title, html) => `<section class="section" data-cat="${key}"${key === cat ? '' : ' hidden'}><h2>${title}</h2>${html}</section>`;
   return `<header class="top"><div class="date">Settings</div></header>
+  <nav class="subtabs">${Object.entries(SETTINGS_CATS).map(([k, v]) =>
+    `<button type="button" data-action="settings-cat" data-id="${k}"${k === cat ? ' class="active"' : ''}>${v}</button>`).join('')}</nav>
   <form id="settings" class="form">
-    <section class="section"><h2>Profile</h2>
-      <div class="form">
+    ${part('info', 'Profile', `<div class="form">
         <div class="two">
           ${field('Age', num('age', s.age ?? '', 1))}
           ${field('Skin type', `<select name="skinType"><option value="">—</option>${opt(SKIN_TYPES, s.skinType)}</select>`)}
@@ -850,23 +868,31 @@ function renderSettings() {
           ${field('Allergic to', `<textarea name="allergies" rows="2">${esc(s.allergies)}</textarea>`)}
         </div>
         ${field('Other notes about my skin', `<textarea name="notes" rows="3" placeholder="what dried it out, what worked, …">${esc(s.notes)}</textarea>`)}
+      </div>`)}
+    ${part('clothes', 'Clothes', `<div class="form">
         ${field('Bra', `<select name="braMode">${opt(BRA_MODES, s.braMode)}</select>`, 'Every day: it’s in the daily routine. Some days: also there, with “not today”.')}
-      </div>
-    </section>
-    <section class="section"><h2>Time of day</h2>
-      <div class="form">
+      </div>`)}
+    ${part('timings', 'Time of day', `<div class="form">
         <p class="warn" data-settings-error hidden></p>
-        <label class="chip"><input type="checkbox" name="middayOn"${s.middayOn !== false ? ' checked' : ''}> Midday routine (e.g. brushing after lunch)</label>
+        <label class="chip"><input type="checkbox" name="middayOn"${s.middayOn !== false ? ' checked' : ''}> Midday</label>
         <div class="three${s.middayOn !== false ? '' : ' no-midday'}">
           ${clockField('morningStart', 'Morning from', s.morningStart)}
           <div data-show="midday"${s.middayOn !== false ? '' : ' hidden'}>${clockField('middayStart', 'Midday from', s.middayStart)}</div>
           ${clockField('eveningStart', 'Evening from', s.eveningStart)}
         </div>
         <small class="sub">The current part of the day is shown first; later ones stay folded until their time. After midnight it’s still evening until you start a new day.</small>
-      </div>
-    </section>
-    <section class="section"><h2>Look</h2>
-      <div class="form">
+        <div class="two">
+          ${clockField('dayStart', 'New day after', s.dayStart || '00:00', 'The day only changes when you tap “Start new day”. After this time the app offers it.')}
+          ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart || '')}">`, 'Week-by-week plans count from this date.')}
+        </div>
+      </div>`)}
+    ${part('cycle', 'Cycle', `<div class="form">
+        <div class="two">
+          ${field('Cycle length, approx. days', num('cycleLength', s.cycleLength, 15), 'Replaced by your real average once there are a few periods logged.')}
+          ${field('Period length, days', num('periodLength', s.periodLength, 1))}
+        </div>
+      </div>`)}
+    ${part('look', 'Look', `<div class="form">
         <div class="field"><span>Theme</span>
           ${seg('theme', THEMES, s.theme || 'system')}
         </div>
@@ -874,26 +900,12 @@ function renderSettings() {
           ${seg('emojiTone', Object.fromEntries(TONES.map((t) => [t, `✋${t}`])), s.emojiTone || '')}
         </div>
         <div class="field"><span>People in emoji</span>
-          ${seg('emojiGender', EMOJI_GENDERS, s.emojiGender || '')}
-          <small>For icons with a person, like hair 👩 or haircut 💇.</small>
+          ${seg('emojiGender', EMOJI_GENDERS, s.emojiGender || 'neutral')}
         </div>
-      </div>
-    </section>
-    <section class="section"><h2>Plan and cycle</h2>
-      <div class="form">
-        <div class="two">
-          ${clockField('dayStart', 'New day after', s.dayStart || '00:00', 'The day only changes when you tap “Start new day”. After this time the app offers it.')}
-          ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart || '')}">`, 'Week-by-week plans count from this date.')}
-        </div>
-        <div class="two">
-          ${field('Cycle length, approx. days', num('cycleLength', s.cycleLength, 15), 'Replaced by your real average once there are a few periods logged.')}
-          ${field('Period length, days', num('periodLength', s.periodLength, 1))}
-        </div>
-      </div>
-    </section>
-    <div class="actions"><button class="btn primary" type="submit">Save</button></div>
+      </div>`)}
+    <div class="actions" data-cat="info clothes timings cycle look"${cat === 'app' ? ' hidden' : ''}><button class="btn primary" type="submit">Save</button></div>
   </form>
-  <section class="section"><h2>Past periods</h2>
+  ${part('cycle', 'Past periods', `
     ${periods.length ? `<ul class="hist">${periods.map((p) =>
       `<li>${shortDate(p.start)} – ${p.end ? shortDate(p.end) : '…'}<button type="button" class="icon" data-action="period-del" data-start="${p.start}" aria-label="Delete">×</button></li>`).join('')}</ul>`
       : '<p class="sub">Nothing logged yet. Add a few past periods to get a better prediction.</p>'}
@@ -901,18 +913,16 @@ function renderSettings() {
       <label>start <input type="date" name="periodPast" max="${today()}"></label>
       <label>end <input type="date" name="periodPastEnd" max="${today()}"></label>
     </div>
-    <button type="button" class="btn small" data-action="period-add">Add period</button>
-  </section>
-  ${renderReminders()}
-  <section class="section"><h2>Data</h2>
+    <button type="button" class="btn small" data-action="period-add">Add period</button>`)}
+  ${part('app', 'Reminders', renderReminders())}
+  ${part('app', 'Data', `
     <p class="sub">Everything is stored only on this phone, in the browser. Save a backup now and then.</p>
     <div class="actions">
       <button class="btn" data-action="export">Save backup</button>
       <label class="btn">Load backup<input type="file" accept="application/json,.json" data-action="import" hidden></label>
     </div>
     <div class="actions"><button class="btn danger quiet" data-action="reset">Reset everything</button></div>
-  </section>
-  <p class="sub version">Cleasy version ${APP_VERSION}</p>`;
+    <p class="sub version">Cleasy version ${APP_VERSION}</p>`)}`;
 }
 
 // ── Products ────────────────────────────────────────────────────
@@ -979,12 +989,12 @@ function renderReminders() {
     on: 'On. The phone picks the time, roughly once a day.',
   }[reminders.status];
   const canEnable = ['off', 'only-test'].includes(reminders.status);
-  return `<section class="section"><h2>Reminders</h2><p class="sub">${text}</p>
+  return `<p class="sub">${text}</p>
     <div class="actions">
       ${canEnable ? '<button class="btn" data-action="reminders-on">Turn on</button>' : ''}
       ${reminders.status === 'on' ? '<button class="btn quiet" data-action="reminders-off">Turn off</button>' : ''}
       ${['on', 'off', 'only-test'].includes(reminders.status) ? '<button class="btn quiet" data-action="reminders-test">Test</button>' : ''}
-    </div></section>`;
+    </div>`;
 }
 
 async function enableReminders() {
@@ -1112,6 +1122,7 @@ function go(tab) {
 
 function openEditor(task) {
   view.draft = clone(task);
+  view.open.delete('ptypes');
   view.tab = 'edit';
   render();
   window.scrollTo(0, 0);
@@ -1154,6 +1165,12 @@ const actions = {
     }
   },
   'dismiss-notice'() { view.notice = null; },
+  'settings-cat'(cat) {
+    view.settingsCat = cat;
+    app.querySelectorAll('[data-cat]').forEach((el) => { el.hidden = !el.dataset.cat.split(' ').includes(cat); });
+    app.querySelectorAll('.subtabs button').forEach((b) => b.classList.toggle('active', b.dataset.id === cat));
+    return 'noop';
+  },
   clock(_, el) {
     const input = el.parentElement.querySelector(`input[name="${el.dataset.name}"]`);
     openClock(el.dataset.label, input.value, (v) => { input.value = v; el.textContent = v; });
@@ -1447,7 +1464,7 @@ app.addEventListener('submit', (e) => {
       eveningStart: parts[2],
       theme: fd.get('theme') || 'system',
       emojiTone: fd.get('emojiTone') || '',
-      emojiGender: fd.get('emojiGender') || '',
+      emojiGender: fd.get('emojiGender') || 'neutral',
       cycleLength: parseInt(fd.get('cycleLength'), 10) || state.settings.cycleLength,
       periodLength: parseInt(fd.get('periodLength'), 10) || state.settings.periodLength,
     });

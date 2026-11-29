@@ -257,3 +257,11 @@ test('dayPart: without midday, morning lasts until evening', () => {
   assert.equal(dayPart(new Date(2026, 10, 29, 14), s), 'morning');
   assert.equal(dayPart(new Date(2026, 10, 29, 19), s), 'evening');
 });
+
+test('midday turned off: its tasks are not required', () => {
+  const lunch = { id: 'lunch-teeth', name: 'Brush teeth', group: 'midday', kind: 'daily' };
+  const on = dayRequired([lunch], [], '2026-12-01', { ...SETTINGS, middayOn: true });
+  const off = dayRequired([lunch], [], '2026-12-01', { ...SETTINGS, middayOn: false });
+  assert.equal(on.length, 1);
+  assert.equal(off.length, 0);
+});

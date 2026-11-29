@@ -82,6 +82,8 @@ export function hasStarted(task, date) {
 /** ctx is the settings plus ctx.periods (for “only during period” tasks). */
 function isLive(task, date, ctx) {
   if (task.enabled === false || isPaused(task, date) || !hasStarted(task, date)) return false;
+  // midday turned off in Settings: its routine is off as a whole
+  if (task.group === 'midday' && ctx?.middayOn === false) return false;
   if (task.during === 'period' && !periodStatus(ctx?.periods, date, ctx).inPeriod) return false;
   return true;
 }

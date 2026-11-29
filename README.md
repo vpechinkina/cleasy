@@ -57,9 +57,13 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Cycle: log period start and end (also past periods with dates in Settings), cycle day,
   next period predicted from the real average or the approximate length you set.
   "Only during period" tasks: pad change every 4–6 hours (time-based), intimate wash.
-- Shower as its own task. Tasks marked "do it in the shower" (hair wash, hair removal) are listed with
+- Shower as its own task. Tasks marked "do it in the shower" (hair wash) are listed with
   the shower when they're due; checking off a shower adds +1 to the bath towel by itself.
-- Hair removal (off by default: turn it on and set your own interval).
+- Hair removal per area: legs, underarms, bikini area, arms, face (all off by default: turn on the ones
+  you do and set your own interval).
+- Settings are split into Info, Clothes, Timings, Cycle, Look and App. The period card asks
+  "Started today" only in the last 4 days before the expected date (and past ⅔ of the cycle);
+  "not today" hides it until the day ends.
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
@@ -70,7 +74,7 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Backup to a file and restore from it. Saved data picks up new default fields and renamed
   default wording on load, without touching what the user changed.
 - Updates: the service worker revalidates files with the server and the app reloads once when a
-  new version takes over; the version is shown at the bottom of Settings.
+  new version takes over; the version is shown in Settings → App.
 
 Ideas for later are in [BACKLOG.md](BACKLOG.md).
 
