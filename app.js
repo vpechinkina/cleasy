@@ -33,6 +33,15 @@ function load() {
   s.removedDefaults = s.removedDefaults || [];
   if (!s.settings.startedAt) s.settings.startedAt = todayStr(new Date(), s.settings.dayStart);
   if (!s.settings.planStart) s.settings.planStart = s.settings.startedAt;
+  // Fields added to default tasks in later app versions (e.g. SPF skip reasons) are filled in.
+  // Only missing keys are added, so anything the user changed stays as it is; cleared values are
+  // stored as null/false rather than deleted, so they don't come back.
+  const defaults = Object.fromEntries(DEFAULT_TASKS.map((t) => [t.id, t]));
+  for (const t of s.tasks) {
+    const d = defaults[t.id];
+    if (!d) continue;
+    for (const k of Object.keys(d)) if (!(k in t)) t[k] = clone(d[k]);
+  }
   // Default tasks added in later app versions show up automatically (unless the user deleted them)
   const have = new Set(s.tasks.map((t) => t.id));
   for (const t of DEFAULT_TASKS) {
@@ -224,6 +233,13 @@ function renderToday() {
 
   const now = [], may = [], soon = [], counters = [], periodRows = [];
 
+  // Tasks to do together with the shower: due or doable today and not done yet
+  const withShower = live.filter((t) => t.withShower && t.kind === 'cycle' && t.id !== 'shower' &&
+    !(t.pausedUntil && date <= t.pausedUntil)).map((t) => ({ t, info: cycleInfo(t, ev, date, state.settings) }))
+    .filter(({ info }) => !info.doneToday && ['window', 'due', 'overdue'].includes(info.status))
+    .map(({ t, info }) => cycleTitle(t, info.step));
+  const companions = (t) => (t.id === 'shower' && withShower.length ? `with it: ${esc(withShower.join(', '))}` : '');
+
   for (const t of live) {
     if (t.kind === 'cycle') {
       if (t.pausedUntil && date <= t.pausedUntil) continue;
@@ -248,7 +264,7 @@ function renderToday() {
       else if (info.status === 'window') sub = `can do today · ${days(info.since)} since last${phase}`;
       else if (info.status === 'due') sub = `due today · ${days(info.since)} since last${phase}`;
       else sub = `due, whenever you can · ${days(info.since)} since last${phase}`;
-      sub = joinSub(sub, howTo(t));
+      sub = joinSub(sub, howTo(t), companions(t));
       if (info.status === 'window') {
         may.push({ k: info.since, html: row({ t, title, sub }) });
       } else {
@@ -511,6 +527,8 @@ function renderEditor() {
     ${rulesHtml}
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
     ${t.kind === 'cycle' || t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
+    ${t.kind === 'cycle' && t.id !== 'shower' ? `<label class="chip"><input type="checkbox" name="withShower"${t.withShower ? ' checked' : ''}> do it in the shower</label>` : ''}
+    ${t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="autoUse"${t.autoUse === 'shower' ? ' checked' : ''}> +1 by itself after a shower</label>` : ''}
     <label class="chip"><input type="checkbox" name="during"${t.during === 'period' ? ' checked' : ''}> only during period</label>
     <label class="chip"><input type="checkbox" name="enabled"${t.enabled !== false ? ' checked' : ''}> enabled</label>
     <div class="actions"><button class="btn primary" type="submit">Save</button>
@@ -527,17 +545,19 @@ function collectForm() {
   t.group = fd.get('group');
   t.note = fd.get('note') || '';
   t.enabled = fd.get('enabled') === 'on';
-  if (fd.get('during') === 'on') t.during = 'period'; else delete t.during;
+  t.during = fd.get('during') === 'on' ? 'period' : null;
   if (t.kind === 'cycle' || t.kind === 'uses') t.earlyBonus = fd.get('earlyBonus') === 'on';
   const n = (k, d) => { const v = parseInt(fd.get(k), 10); return Number.isFinite(v) ? v : d; };
   t.products = fd.getAll('products');
+  if (t.kind === 'cycle' && t.id !== 'shower') t.withShower = fd.get('withShower') === 'on';
+  if (t.kind === 'uses') t.autoUse = fd.get('autoUse') === 'on' ? 'shower' : null;
   t.waterBefore = fd.get('waterBefore') === 'on';
   t.rinseAfter = fd.get('rinseAfter') === 'on';
-  t.leaveMin = Math.max(0, n('leaveMin', 0)) || undefined;
+  t.leaveMin = Math.max(0, n('leaveMin', 0)) || null;
   if (t.kind === 'daily') t.optional = fd.get('optional') === 'on';
   if (t.kind === 'weekly') {
     t.days = fd.getAll('days').map(Number);
-    t.startDate = fd.get('startDate') || undefined;
+    t.startDate = fd.get('startDate') || null;
   }
   if (t.kind === 'daily' || t.kind === 'weekly') {
     t.rules = { notSameDay: fd.getAll('notSameDay'), notDayAfter: fd.getAll('notDayAfter') };
@@ -766,7 +786,18 @@ function commitDraft() {
 const actions = {
   toggle(id) {
     const date = today();
-    if (!removeLastEvent(id, 'done', date)) addEvent(id, 'done', date);
+    const linked = state.tasks.filter((t) => t.kind === 'uses' && t.autoUse === id && t.enabled !== false);
+    if (removeLastEvent(id, 'done', date)) {
+      // undo the automatic +1 that came with it
+      for (const t of linked) {
+        const i = state.events.findLastIndex((e) => e.taskId === t.id && e.type === 'use' && e.date === date && e.via === id);
+        if (i >= 0) state.events.splice(i, 1);
+      }
+      save();
+    } else {
+      addEvent(id, 'done', date);
+      for (const t of linked) addEvent(t.id, 'use', date, { via: id });
+    }
   },
   skip(id, el) {
     const reason = el.dataset.reason;
@@ -813,7 +844,7 @@ const actions = {
     const d = document.querySelector('[name=pauseDate]').value;
     collectForm(); view.draft.pausedUntil = d; commitDraft();
   },
-  unpause() { collectForm(); delete view.draft.pausedUntil; commitDraft(); },
+  unpause() { collectForm(); view.draft.pausedUntil = null; commitDraft(); },
   'del-event'(_, el) {
     state.events = state.events.filter((e) => e.id !== el.dataset.ev);
     save();

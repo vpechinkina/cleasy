@@ -41,6 +41,8 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Cycle: log period start and end (also past periods with dates in Settings), cycle day,
   next period predicted from the real average or the approximate length you set.
   "Only during period" tasks: pad change every 4–6 hours (time-based), intimate wash.
+- Shower as its own task. Tasks marked "do it in the shower" (hair wash, hair removal) are listed with
+  the shower when they're due; checking off a shower adds +1 to the bath towel by itself.
 - Hair removal (off by default: turn it on and set your own interval).
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.

@@ -46,6 +46,7 @@ export const PRODUCT_TYPES = {
   shampoo: 'Shampoo',
   dandruff: 'Anti-dandruff shampoo',
   conditioner: 'Conditioner',
+  bodywash: 'Shower gel / body wash',
   body: 'Body care',
   makeup: 'Makeup',
   other: 'Other',
@@ -62,6 +63,7 @@ export const PRODUCT_TASK = {
   shampoo: 'hair',
   dandruff: 'hair',
   conditioner: 'hair',
+  bodywash: 'shower',
 };
 
 export const GROUPS = {
@@ -171,6 +173,7 @@ export const DEFAULT_TASKS = [
     group: 'hair',
     kind: 'cycle',
     steps: [{ label: 'Wash', min: 2, max: 3 }],
+    withShower: true,
     note: 'Add a second step to alternate shampoos, e.g. regular → anti-dandruff + conditioner.',
   },
 
@@ -215,7 +218,8 @@ export const DEFAULT_TASKS = [
     min: 3,
     max: 4,
     useLabel: 'shower',
-    note: 'Tap +1 after a shower.',
+    autoUse: 'shower',
+    note: 'Counts +1 by itself when you check off a shower; tap +1 for extra uses.',
   },
 
   // ── Clothes ──────────────────────────────────────────────────
@@ -280,11 +284,20 @@ export const DEFAULT_TASKS = [
 
   // ── Body ─────────────────────────────────────────────────────
   {
+    id: 'shower',
+    name: 'Shower',
+    group: 'body',
+    kind: 'cycle',
+    steps: [{ label: 'Shower', min: 1, max: 2 }],
+    note: 'Tasks marked “do it in the shower” (hair wash, hair removal) are listed with it when they’re due, so they can be done together.',
+  },
+  {
     id: 'depilation',
     name: 'Hair removal',
     group: 'body',
     kind: 'cycle',
     enabled: false,
+    withShower: true,
     steps: [{ label: 'Do it', min: 7, max: 14 }],
     note: 'Different areas (legs, underarms, bikini) can be separate tasks with their own intervals.',
   },
