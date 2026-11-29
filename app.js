@@ -5,7 +5,7 @@ import {
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.1'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-11-29.2'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 
@@ -16,7 +16,7 @@ function clone(x) {
 }
 
 function freshState() {
-  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], seenWarnings: [], removedDefaults: [] };
+  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], seenWarnings: [], removedDefaults: [], day: null };
 }
 
 function load() {
@@ -31,6 +31,8 @@ function load() {
   s.periods = s.periods || [];
   s.products = s.products || [];
   s.seenWarnings = s.seenWarnings || [];
+  // The current day changes only when the user taps “Start new day” (after sleeping), never by the clock
+  if (!s.day?.current) s.day = { current: todayStr(new Date(), s.settings.dayStart), ended: false };
   s.removedDefaults = s.removedDefaults || [];
   if (!s.settings.startedAt) s.settings.startedAt = todayStr(new Date(), s.settings.dayStart);
   if (!s.settings.planStart) s.settings.planStart = s.settings.startedAt;
@@ -93,6 +95,10 @@ function snapshotForReminders() {
 let state = load();
 /** Today's date, honouring the custom day start (e.g. 04:00 for late nights). */
 function today() {
+  return state?.day?.current || calendarDay();
+}
+/** The calendar date by the clock (with the day-start hour); only used to suggest a new day. */
+function calendarDay() {
   return todayStr(new Date(), state?.settings?.dayStart);
 }
 /** Settings + periods: the context schedules are evaluated in. */
@@ -218,8 +224,30 @@ function section(title, items, opts = {}) {
   return `<section class="section"><h2>${title}</h2>${list}</section>`;
 }
 
+function renderDayEnded(date) {
+  const sc = careScore(state.tasks, state.events, date, ctx(), Date.now());
+  const total = sc.todayItems.length;
+  const done = sc.todayItems.filter((x) => x.done).length;
+  let head, line;
+  if (sc.score > 100) { head = 'You were ahead of schedule today'; line = 'That’s a superb day. Time to rest.'; }
+  else if (total && done === total) { head = 'Everything done. Great job!'; line = 'You took care of yourself today. Go get some sleep.'; }
+  else if (done >= total / 2) { head = 'Good day'; line = 'Most of it is done. Sleep well — tomorrow picks up from here.'; }
+  else { head = 'Day closed'; line = 'Some days are like that. Rest now; tomorrow is a fresh start.'; }
+  return `<section class="dayend">
+    <div class="moon" aria-hidden="true">☾</div>
+    <div class="date">${esc(humanDate(date))}</div>
+    <h1>${head}</h1>
+    <p>${line}</p>
+    <div class="dayend-score"><strong>${sc.score}</strong><span>care score · ${done} of ${total} done</span></div>
+    <button class="btn primary big" data-action="start-day">Start new day</button>
+    <p class="sub">Tap it when you wake up.</p>
+    <button class="link" data-action="reopen-day">Forgot something? Back to ${esc(shortDate(date))}</button>
+  </section>`;
+}
+
 function renderToday() {
   const date = today();
+  if (state.day?.ended) return renderDayEnded(date);
   const map = byId();
   const ev = state.events;
   const cx = ctx();
@@ -342,10 +370,19 @@ function renderToday() {
     section('Counters', counters),
     section('Can do today', sortK(may, true)),
     section('Coming up', sortK(soon, false), { collapsed: true }),
+    '<div class="endday"><button class="btn big" data-action="end-day">☾ End day</button></div>',
   ].join('');
+  // The clock has moved on but the day wasn't closed: offer, don't force
+  const cal = calendarDay();
+  const newDayBanner = cal > date
+    ? `<section class="notice calm"><p>Already slept? Start ${esc(humanDate(cal))}.</p>
+        <div class="actions"><button class="btn small" data-action="start-day">Start new day</button>
+        <button class="link" data-action="end-day">End ${esc(shortDate(date))} first</button></div></section>`
+    : '';
   return [
     `<header class="top"><div><div class="date">${esc(humanDate(date))}</div>${week ? `<div class="sub">${week}</div>` : ''}</div></header>`,
     saveFailed ? '<p class="warn">Can’t save data in this browser. Your check-offs will be lost when you close it.</p>' : '',
+    newDayBanner,
     view.notice ? `<section class="notice"><p>${esc(view.notice)}</p><button class="btn small" data-action="dismiss-notice">Got it</button></section>` : '',
     renderScore(date),
     renderPeriodCard(ps),
@@ -662,7 +699,7 @@ function renderSettings() {
     <section class="section"><h2>Plan and cycle</h2>
       <div class="form">
         <div class="two">
-          ${field('Day starts at', `<input type="time" name="dayStart" value="${esc(s.dayStart || '00:00')}">`, 'Check-offs before this time count for the previous day.')}
+          ${field('New day after', `<input type="time" name="dayStart" value="${esc(s.dayStart || '00:00')}">`, 'The day only changes when you tap “Start new day”. After this time the app offers it.')}
           ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart || '')}">`, 'Week-by-week plans count from this date.')}
         </div>
         <div class="two">
@@ -853,6 +890,24 @@ const actions = {
     }
   },
   'dismiss-notice'() { view.notice = null; },
+  'end-day'() {
+    state.day.ended = true;
+    save();
+    window.scrollTo(0, 0);
+  },
+  'reopen-day'() {
+    state.day.ended = false;
+    save();
+  },
+  'start-day'() {
+    // the next day, or today's calendar date if more days have passed (e.g. after a trip)
+    const next = addDays(state.day.current, 1);
+    const cal = calendarDay();
+    state.day = { current: cal > next ? cal : next, ended: false };
+    view.lastScore = undefined;
+    save();
+    window.scrollTo(0, 0);
+  },
   unskip(id) { removeLastEvent(id, 'skip', today()); },
   use(id) { addEvent(id, 'use'); },
   unuse(id) { removeLastEvent(id, 'use', today()); },
@@ -1100,16 +1155,10 @@ app.addEventListener('submit', (e) => {
 
 document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
 
-// A new day started (at the custom day start) while the app was open or in the background
-let lastDay = today();
-function checkNewDay() {
-  if (today() !== lastDay) {
-    lastDay = today();
-    if (view.tab === 'today') render();
-  }
-}
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkNewDay());
-setInterval(checkNewDay, 60000);
+// Coming back to the app: refresh Today (e.g. to offer a new day). The day itself never changes by the clock.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && view.tab === 'today') render();
+});
 
 try { navigator.storage?.persist?.(); } catch { /* not critical */ }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

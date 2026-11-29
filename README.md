@@ -49,7 +49,10 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
-- Custom day start (default 04:00): late-night check-offs count for the previous day.
+- The day is closed by hand: "End day" shows a summary screen (score, what's done, go to sleep), and the
+  next day starts only on "Start new day" — never by the clock. If the calendar has moved on, the app
+  offers a new day after the "new day after" time (default 04:00) but doesn't switch on its own.
+  No reminders are sent while the day is closed.
 - Backup to a file and restore from it. Saved data picks up new default fields and renamed
   default wording on load, without touching what the user changed.
 - Updates: the service worker revalidates files with the server and the app reloads once when a

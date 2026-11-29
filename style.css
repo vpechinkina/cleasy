@@ -200,3 +200,15 @@ details.field[open] { gap: 8px; }
 .zone select { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
 
 .version { text-align: center; margin: 24px 0 8px; font-size: .8rem; }
+
+/* End of day */
+.endday { display: flex; justify-content: center; margin: 8px 0 24px; }
+.btn.big { padding: 12px 22px; font-size: 1.05rem; }
+.notice.calm { background: var(--accent-soft); border-color: var(--accent); }
+.dayend { text-align: center; padding: 32px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.dayend .moon { font-size: 3.2rem; line-height: 1; color: var(--gold); }
+.dayend h1 { margin: 4px 0 0; font-size: 1.6rem; }
+.dayend p { margin: 0; max-width: 32ch; }
+.dayend-score { display: flex; flex-direction: column; align-items: center; margin: 10px 0 14px; }
+.dayend-score strong { font-size: 3rem; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.dayend-score span { color: var(--muted); font-size: .9rem; }
