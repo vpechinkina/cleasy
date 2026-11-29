@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   todayStr, addDays, diffDays, weekday, isScheduled, blockReason, cycleInfo, usesInfo,
-  careScore, dayRequired, periodStatus, hoursInfo,
+  careScore, dayRequired, periodStatus, hoursInfo, dayPart,
 } from '../engine.js';
 import { DEFAULT_TASKS, DEFAULT_SETTINGS } from '../defaults.js';
 
@@ -226,4 +226,34 @@ test('“only during period” tasks and hourly pads', () => {
   const due = careScore(tasks, events, '2026-11-28', ctxOn, t0 + 7 * 3600000).todayItems.some((x) => x.t.id === 'pad');
   const notDue = careScore(tasks, events, '2026-11-28', ctxOff, t0 + 7 * 3600000).todayItems.some((x) => x.t.id === 'pad');
   assert.deepEqual([due, notDue], [true, false]);
+});
+
+// ── Parts of the day ────────────────────────────────────────────
+
+test('dayPart: morning, midday, evening by the clock', () => {
+  const at = (h, m = 0) => new Date(2026, 10, 29, h, m);
+  const s = { morningStart: '06:00', middayStart: '12:00', eveningStart: '18:00' };
+  assert.equal(dayPart(at(6), s), 'morning');
+  assert.equal(dayPart(at(11, 59), s), 'morning');
+  assert.equal(dayPart(at(12), s), 'midday');
+  assert.equal(dayPart(at(18), s), 'evening');
+  assert.equal(dayPart(at(23, 30), s), 'evening');
+  // after midnight it's still the evening of a day that wasn't closed
+  assert.equal(dayPart(at(1), s), 'evening');
+});
+
+test('dayPart: a day started before morning time counts as morning', () => {
+  const s = { morningStart: '07:00', middayStart: '12:00', eveningStart: '18:00' };
+  const woke = new Date(2026, 10, 29, 5, 10).getTime();
+  assert.equal(dayPart(new Date(2026, 10, 29, 5, 30), s, woke), 'morning');
+  // a start from the previous morning doesn't count
+  const yesterday = new Date(2026, 10, 28, 7, 0).getTime();
+  assert.equal(dayPart(new Date(2026, 10, 29, 5, 30), s, yesterday), 'evening');
+  assert.equal(dayPart(new Date(2026, 10, 28, 23, 0), s, yesterday), 'evening');
+});
+
+test('dayPart: without midday, morning lasts until evening', () => {
+  const s = { morningStart: '06:00', middayStart: '12:00', eveningStart: '18:00', middayOn: false };
+  assert.equal(dayPart(new Date(2026, 10, 29, 14), s), 'morning');
+  assert.equal(dayPart(new Date(2026, 10, 29, 19), s), 'evening');
 });

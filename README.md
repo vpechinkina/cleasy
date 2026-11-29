@@ -20,16 +20,30 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 
 ## Features
 
+- Parts of the day: morning, midday and evening routines. The current part is shown first; an earlier
+  part stays open while something is left; later parts are folded until their time comes, so the evening
+  routine doesn't show up in the morning. The start times are set in Settings on a 12-hour clock dial
+  (hour, then minutes). After midnight it's still evening until you start a new day; a day started
+  before morning time counts as morning. Midday can be turned off, leaving just morning and evening.
+- Every task can have an emoji shown before its name (set in the task editor; defaults come with one).
+  People emoji follow the skin tone and gender chosen in Settings → Look.
+- Hair: wash, hairbrush and combs, haircut. Towels: face, hand and bath.
+- Light, dark or phone theme, chosen in Settings.
+- Teeth: brushing in the morning and in the evening routine (one task each), toothbrush change every 2–3 months.
 - Evening and morning routine with rules: no acid toner on retinoid or mask evenings,
   no mask on a retinoid day or the day after.
 - "Every N–M days" tasks with alternating steps: pillowcase (flip → change),
   hair (e.g. regular shampoo → anti-dandruff shampoo + conditioner).
 - Phased plans: the day T-shirt interval tightens week by week on its own.
-- Usage counters: bath towel, bra, jeans.
+- Bath towel: counted by the showers you check off; it joins the lists when it's time to change.
+- Bra in the daily routine: check it off on days you wear it, put it in the laundry after 2–3 wears.
+  In Settings: every day, some days (with "not today"), or not at all (hidden).
+- Laundry guide in All tasks: how many wears jeans, sweaters, hoodies and different fabrics take.
+  Anything can still be counted with an "After N–M uses" task.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
 - Profile: age, skin type (for combination skin: a type per zone — forehead, nose, chin, cheeks,
   under the eyes), allergies, notes,
-  "I don't wear a bra" (hides the bra counter).
+  how often you wear a bra.
 - Products library with types (cleanser, toner, moisturizer, retinoid, SPF, …) and the skin types they suit,
   kept in sync with the routine:
   a product's "Used in" and a task's "Products" are the same link; a new product is attached to the

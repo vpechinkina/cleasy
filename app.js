@@ -1,13 +1,16 @@
 import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
-  cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE,
+  cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE, dayPart, partsOf,
 } from './engine.js';
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.2'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-11-29.9'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
+const BRA_MODES = { daily: 'I wear one every day', sometimes: 'Some days', none: 'I don’t wear one' };
+const EMOJI_GENDERS = { '': 'As set', female: '👩 Woman', male: '👨 Man', neutral: '🧑 Neutral' };
+const THEMES = { system: 'Like the phone', light: '☀ Light', dark: '☾ Dark' };
 
 // ── Storage ─────────────────────────────────────────────────────
 
@@ -19,6 +22,8 @@ function freshState() {
   return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], seenWarnings: [], removedDefaults: [], day: null };
 }
 
+const DEFAULT_BY_ID = Object.fromEntries(DEFAULT_TASKS.map((t) => [t.id, t]));
+
 function load() {
   let s = null;
   try {
@@ -26,6 +31,8 @@ function load() {
     if (raw) s = JSON.parse(raw);
   } catch (e) { /* empty or unavailable: start fresh */ }
   if (!s || !Array.isArray(s.tasks)) s = freshState();
+  // “I don't wear a bra” became one of three options
+  if (s.settings && !s.settings.braMode && s.settings.noBra) s.settings.braMode = 'none';
   s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
   s.events = s.events || [];
   s.periods = s.periods || [];
@@ -39,9 +46,8 @@ function load() {
   // Fields added to default tasks in later app versions (e.g. SPF skip reasons) are filled in.
   // Only missing keys are added, so anything the user changed stays as it is; cleared values are
   // stored as null/false rather than deleted, so they don't come back.
-  const defaults = Object.fromEntries(DEFAULT_TASKS.map((t) => [t.id, t]));
   for (const t of s.tasks) {
-    const d = defaults[t.id];
+    const d = DEFAULT_BY_ID[t.id];
     if (!d) continue;
     for (const k of Object.keys(d)) if (!(k in t)) t[k] = clone(d[k]);
   }
@@ -57,12 +63,27 @@ function load() {
     socks: { name: ['Clean socks', 'Change socks'] },
     sleeptee: { step: ['Change', 'Put in the laundry'] },
     daytee: { step: ['Change', 'Put in the laundry'] },
+    bathtowel: {
+      useLabel: ['shower', 'showers'],
+      note: ['Counts +1 by itself when you check off a shower; tap +1 for extra uses.', DEFAULT_BY_ID.bathtowel.note],
+    },
+    bra: { useLabel: ['worn', 'wears'], note: ['Tap +1 when you put it on.', DEFAULT_BY_ID.bra.note] },
+    mask: { icon: ['🧖‍♀️', '🎭'] },
+    cream: { icon: ['🧴', '💧'] },
+    pillowcase: { icon: ['💤', '☁️'] },
+    facetowel: { icon: ['🧽', '😌'] },
+    hair: { icon: ['💇‍♀️', '👩'] },
   };
   for (const t of s.tasks) {
     const r = RENAMES[t.id];
     if (!r) continue;
-    if (r.name && t.name === r.name[0]) t.name = r.name[1];
+    for (const k of ['name', 'note', 'useLabel', 'icon']) if (r[k] && t[k] === r[k][0]) t[k] = r[k][1];
     if (r.step && t.steps) for (const st of t.steps) if (st.label === r.step[0]) st.label = r.step[1];
+  }
+  // Jeans used to be a default counter; now they're covered by the laundry guide in All tasks
+  if (!s.removedDefaults.includes('jeans')) {
+    s.tasks = s.tasks.filter((t) => t.id !== 'jeans');
+    s.removedDefaults.push('jeans');
   }
   // Default tasks added in later app versions show up automatically (unless the user deleted them)
   const have = new Set(s.tasks.map((t) => t.id));
@@ -101,9 +122,23 @@ function today() {
 function calendarDay() {
   return todayStr(new Date(), state?.settings?.dayStart);
 }
+/** Morning, midday or evening right now (by the clock and the times set in Settings). */
+function currentPart() {
+  return dayPart(new Date(), state.settings, state.day?.startedTs);
+}
 /** Settings + periods: the context schedules are evaluated in. */
 const ctx = () => ({ ...state.settings, periods: state.periods });
-const view = { tab: 'today', taskId: null, draft: null, product: null, notes: new Set() };
+// Light/dark theme: “system” follows the phone, otherwise it's fixed
+const themeMetas = [...document.querySelectorAll('meta[name=theme-color]')].map((m) => [m, m.content]);
+function applyTheme() {
+  const t = state.settings.theme;
+  const root = document.documentElement;
+  if (t === 'light' || t === 'dark') root.dataset.theme = t; else delete root.dataset.theme;
+  for (const [m, content] of themeMetas) {
+    m.content = t === 'light' ? '#f6f4ef' : t === 'dark' ? '#16181a' : content;
+  }
+}
+const view = { tab: 'today', taskId: null, draft: null, product: null, notes: new Set(), open: new Set() };
 
 const byId = () => Object.fromEntries(state.tasks.map((t) => [t.id, t]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -204,6 +239,26 @@ function noteBlock(t) {
 function infoBtn(t) {
   return hasDetails(t) ? `<button class="icon" data-action="note" data-id="${t.id}" aria-label="Details">i</button>` : '';
 }
+/** The task's emoji before its name, if it has one. */
+const ico = (t) => (t.icon ? `<span class="emo" aria-hidden="true">${esc(personalEmoji(t.icon))}</span>` : '');
+
+// People emoji follow the skin tone and gender chosen in Settings (unset = as the task has it)
+const TONES = ['', '🏻', '🏼', '🏽', '🏾', '🏿'];
+const PERSON = { female: '👩', male: '👨', neutral: '🧑' };
+const SIGN = { female: '‍♀️', male: '‍♂️', neutral: '' };
+// activities that come in woman/man versions with a ♀/♂ sign: haircut, massage, sauna, …
+const GENDERED = /^(?:💇|💆|🧖|🙆|🙅|🙋|🤷|🤦|🧏|🙇|🧘|🚶|🏃)/u;
+function personalEmoji(icon) {
+  const { emojiGender: g, emojiTone: tone } = state.settings;
+  let s = icon;
+  if (g && PERSON[g]) {
+    s = s.replace(/^[🧑👩👨]/u, PERSON[g]);
+    if (GENDERED.test(s)) s = s.replace(/‍[♀♂]️?/u, '') + SIGN[g];
+  }
+  // the tone goes right after the first character that takes one (before any ♀/♂ part)
+  if (tone) s = s.replace(/\p{Emoji_Modifier_Base}(?!\p{Emoji_Modifier})/u, (c) => c + tone);
+  return s;
+}
 const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
 
 function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '' }) {
@@ -212,7 +267,7 @@ function row({ t, title, sub, done, action = 'toggle', muted = false, extra = ''
     : `<button class="check${done ? ' on' : ''}" data-action="${action}" data-id="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Undo' : 'Done'}"></button>`;
   return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}">
     ${check}
-    <div class="body"><div class="title">${esc(title)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
+    <div class="body"><div class="title">${ico(t)}${esc(title)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
     ${infoBtn(t)}
   </li>`;
 }
@@ -220,7 +275,11 @@ function row({ t, title, sub, done, action = 'toggle', muted = false, extra = ''
 function section(title, items, opts = {}) {
   if (!items.length) return '';
   const list = `<ul class="list">${items.join('')}</ul>`;
-  if (opts.collapsed) return `<details class="section"><summary><h2>${title}</h2></summary>${list}</details>`;
+  if (opts.collapsed) {
+    // stays open across re-renders (tapping ⓘ or a check-off inside it) once the user has opened it
+    const key = opts.key || title;
+    return `<details class="section" data-key="${esc(key)}"${view.open.has(key) ? ' open' : ''}><summary><h2>${title}</h2></summary>${list}</details>`;
+  }
   return `<section class="section"><h2>${title}</h2>${list}</section>`;
 }
 
@@ -254,21 +313,22 @@ function renderToday() {
   const ps = periodStatus(state.periods, date, cx);
   const live = state.tasks.filter((t) => t.enabled !== false && (t.during !== 'period' || ps.inPeriod));
 
-  // Daily and weekly tasks of one group (morning, evening, every day, ...)
+  // Daily and weekly tasks of one group (morning, evening, every day, ...) as { html, open }:
+  // open = still to do today (not done, skipped or blocked)
   const routine = (group) => live
     .filter((t) => t.group === group && (t.kind === 'daily' || t.kind === 'weekly'))
     .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
     .map((t) => {
-      if (!isScheduled(t, date, cx)) return '';
+      if (!isScheduled(t, date, cx)) return null;
       const isDone = hasEvent(ev, t.id, date);
       const skipped = hasEvent(ev, t.id, date, 'skip');
       const reason = isDone ? null : blockReason(t, date, map, ev, 0, cx);
-      if (reason) return row({ t, title: t.name, sub: `not today: ${esc(reason)}`, muted: true });
+      if (reason) return { html: row({ t, title: t.name, sub: `not today: ${esc(reason)}`, muted: true }) };
       if (skipped) {
         const ev1 = ev.find((e) => e.taskId === t.id && e.type === 'skip' && e.date === date);
         const why = (t.skipReasons || []).find((r) => r.id === ev1?.reason)?.label;
-        return row({ t, title: t.name, muted: true,
-          sub: `skipping today${why ? `: ${esc(why)}` : ''} · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` });
+        return { html: row({ t, title: t.name, muted: true,
+          sub: `skipping today${why ? `: ${esc(why)}` : ''} · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` }) };
       }
       let sub = joinSub(howTo(t), t.optional && !t.skipReasons ? 'if you go out during the day' : '');
       if (!isDone && t.skipReasons?.length) {
@@ -277,11 +337,25 @@ function renderToday() {
       } else if (t.kind === 'weekly' && !isDone) {
         sub += `${sub ? ' · ' : ''}<button class="link" data-action="skip" data-id="${t.id}">skip today</button>`;
       }
-      return row({ t, title: t.name, sub, done: isDone });
+      return { html: row({ t, title: t.name, sub, done: isDone }), open: !isDone && !t.optional };
     })
     .filter(Boolean);
+  const html = (items) => items.map((x) => x.html);
 
-  const now = [], may = [], soon = [], counters = [], periodRows = [];
+  // Parts of the day: the current one is open; an earlier one stays open while something is left;
+  // later ones (and finished earlier ones) are folded so the evening routine doesn't show in the morning
+  const part = currentPart();
+  const parts = partsOf(state.settings);
+  const partNow = [], partLater = [];
+  parts.forEach((g, i) => {
+    const items = routine(g);
+    const ci = parts.indexOf(part);
+    if (i === ci) partNow.push(section(`${GROUPS[g]} · now`, html(items)));
+    else if (i < ci && items.some((x) => x.open)) partNow.unshift(section(`${GROUPS[g]} · still left`, html(items)));
+    else partLater.push(section(i < ci ? GROUPS[g] : `${GROUPS[g]} · later`, html(items), { collapsed: true, key: g }));
+  });
+
+  const now = [], may = [], soon = [], counters = [], periodRows = [], wearRows = [];
 
   // Tasks to do together with the shower: due or doable today and not done yet
   const withShower = live.filter((t) => t.withShower && t.kind === 'cycle' && t.id !== 'shower' &&
@@ -324,6 +398,41 @@ function renderToday() {
       const info = usesInfo(t, ev);
       const usedToday = hasEvent(ev, t.id, date, 'use');
       const changedToday = hasEvent(ev, t.id, date, 'done');
+      const of = `${info.count} of ${range(t.min, t.max)} ${t.useLabel || 'uses'}`;
+      if (t.autoUse) {
+        // Counted by another task (bath towel ← shower), so no counter: it joins the lists when it's time to change
+        const title = `${t.name}: change`;
+        const extraUse = `<button class="link" data-action="use" data-id="${t.id}">+1 extra use</button>`;
+        if (changedToday) now.push({ k: -1, html: row({ t, title, done: true, sub: 'changed today' }) });
+        else if (info.status === 'early') {
+          soon.push({ k: t.min - info.count, html: row({ t, title, muted: true,
+            sub: `${of} · change after ${t.min - info.count} more · ${extraUse}` }) });
+        } else {
+          const sub = `${of} · ${info.status === 'window' ? 'can change' : 'time to change'} · ${extraUse}`;
+          (info.status === 'window' ? may : now).push({ k: info.status === 'window' ? 0 : 50, html: row({ t, title, sub }) });
+        }
+        continue;
+      }
+      if (t.wear) {
+        // Worn clothes in the daily routine (bra): check it off on days you wear it
+        const mode = state.settings.braMode;
+        if (hasEvent(ev, t.id, date, 'skip') && !usedToday) {
+          wearRows.push(row({ t, title: t.name, muted: true,
+            sub: `not today · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` }));
+          continue;
+        }
+        const status = { early: '', window: ' · can wash', due: ' · time to wash', overdue: ' · time to wash' }[info.status];
+        let sub = changedToday ? 'in the laundry; a fresh one next time' : `${of}${status}`;
+        if (!usedToday && !changedToday && mode === 'sometimes') {
+          sub += ` · <button class="link" data-action="skip" data-id="${t.id}">not today</button>`;
+        }
+        const laundry = changedToday
+          ? `<button class="link" data-action="unchange" data-id="${t.id}">undo</button>`
+          : info.status !== 'early' ? `<button class="btn small" data-action="change" data-id="${t.id}">put in the laundry</button>` : '';
+        wearRows.push(row({ t, title: t.name, sub, done: usedToday, action: usedToday ? 'unuse' : 'use',
+          extra: laundry ? `<div class="actions">${laundry}</div>` : '' }));
+        continue;
+      }
       const label = {
         early: '', window: ' · can change', due: ' · time to change', overdue: ' · time to change',
       }[info.status];
@@ -335,7 +444,7 @@ function renderToday() {
           : `<button class="btn small${info.status === 'early' ? ' quiet' : ''}" data-action="change" data-id="${t.id}">changed</button>`}
       </div>`;
       counters.push(`<li class="row${info.status === 'due' || info.status === 'overdue' ? ' hot' : ''}">
-        <div class="body"><div class="title">${esc(t.name)}</div><div class="sub">${sub}</div>${extra}${noteBlock(t)}</div>${infoBtn(t)}</li>`);
+        <div class="body"><div class="title">${ico(t)}${esc(t.name)}</div><div class="sub">${sub}</div>${extra}${noteBlock(t)}</div>${infoBtn(t)}</li>`);
     } else if (t.kind === 'hours') {
       const info = hoursInfo(t, ev, Date.now());
       const sub = info.status === 'unknown'
@@ -344,7 +453,7 @@ function renderToday() {
           : info.status === 'window' ? `by ${clock(info.until)}` : 'now'}`;
       const usedToday = hasEvent(ev, t.id, date);
       const hot = info.status === 'overdue' || info.status === 'unknown';
-      periodRows.push(`<li class="row${hot ? ' hot' : ''}"><div class="body"><div class="title">${esc(t.name)}</div><div class="sub">${sub}</div>
+      periodRows.push(`<li class="row${hot ? ' hot' : ''}"><div class="body"><div class="title">${ico(t)}${esc(t.name)}</div><div class="sub">${sub}</div>
         <div class="actions"><button class="btn small" data-action="change" data-id="${t.id}">changed</button>
         ${usedToday ? `<button class="link" data-action="unchange" data-id="${t.id}">undo</button>` : ''}</div>${noteBlock(t)}</div>${infoBtn(t)}</li>`);
     } else if (t.kind === 'once') {
@@ -361,14 +470,16 @@ function renderToday() {
 
   const body = [
     section('Due', sortK(now, true)),
-    section(GROUPS.period, [...periodRows, ...routine('period')]),
-    section(GROUPS.morning, routine('morning')),
-    section(GROUPS.daily, routine('daily')),
-    section(GROUPS.evening, routine('evening')),
+    section(GROUPS.period, [...periodRows, ...html(routine('period'))]),
+    ...partNow,
+    section(GROUPS.daily, [...html(routine('daily')), ...wearRows]),
+    // midday turned off: tasks still in that group are just listed
+    parts.includes('midday') ? '' : section(GROUPS.midday, html(routine('midday'))),
     // daily/weekly tasks from other groups, if the user adds any
-    ...['hair', 'bed', 'towels', 'clothes', 'body', 'health', 'other'].map((g) => section(GROUPS[g], routine(g))),
+    ...['hair', 'bed', 'towels', 'clothes', 'body', 'health', 'other'].map((g) => section(GROUPS[g], html(routine(g)))),
     section('Counters', counters),
     section('Can do today', sortK(may, true)),
+    ...partLater,
     section('Coming up', sortK(soon, false), { collapsed: true }),
     '<div class="endday"><button class="btn big" data-action="end-day">☾ End day</button></div>',
   ].join('');
@@ -399,10 +510,13 @@ const CIRC = 2 * Math.PI * R;
 const arcLen = (v) => CIRC * ARC * Math.min(v, GAUGE_MAX) / GAUGE_MAX;
 
 function nextStep(items) {
-  const left = items.filter((x) => !x.done);
+  // tasks of a later part of the day aren't “next” yet
+  const parts = partsOf(state.settings);
+  const later = parts.slice(parts.indexOf(currentPart()) + 1);
+  const left = items.filter((x) => !x.done && !later.includes(x.t.group));
   if (!left.length) return null;
   const rank = (x) => (x.t.kind === 'hours' ? -1 : x.t.kind === 'cycle' || x.t.kind === 'uses' ? 0 : 1);
-  const groupOrder = ['morning', 'daily', 'evening'];
+  const groupOrder = ['morning', 'midday', 'daily', 'evening'];
   left.sort((a, b) => rank(a) - rank(b) ||
     (b.info?.since ?? 0) - (a.info?.since ?? 0) ||
     groupOrder.indexOf(a.t.group) - groupOrder.indexOf(b.t.group) ||
@@ -412,19 +526,23 @@ function nextStep(items) {
 }
 
 function renderPeriodCard(ps) {
+  // “Started today” with a “not today” that quiets it until tomorrow
+  const startBtn = state.periodNotToday === today()
+    ? '<button class="link" data-action="period-start">started after all</button>'
+    : `<div class="actions"><button class="btn small" data-action="period-start">Started today</button>
+      <button class="link" data-action="period-not-today">not today</button></div>`;
   if (!ps.known) {
-    return `<section class="cyclecard"><div><div class="g-head">Cycle</div><div class="sub">Log when your period starts and the app will start tracking.</div></div>
-      <button class="btn small" data-action="period-start">Started today</button></section>`;
+    return `<section class="cyclecard"><div class="g-head">🩸 Period</div>${startBtn}</section>`;
   }
   if (ps.inPeriod) {
-    return `<section class="cyclecard on"><div><div class="g-head">Period · day ${ps.dayOfCycle}</div>
+    return `<section class="cyclecard on"><div><div class="g-head">🩸 Period · day ${ps.dayOfCycle}</div>
       <div class="sub">${ps.last.end ? `until ${shortDate(ps.last.end)}` : 'pads and washing are in the list below'}</div></div>
       ${ps.endOpen ? '<button class="btn small" data-action="period-end">Ended</button>' : ''}</section>`;
   }
   const when = ps.daysToNext > 0 ? `≈ ${shortDate(ps.nextStart)}, in ${days(ps.daysToNext)}`
     : ps.daysToNext === 0 ? 'expected today' : `was expected ${shortDate(ps.nextStart)}`;
   return `<section class="cyclecard"><div><div class="g-head">Cycle day ${ps.dayOfCycle}</div><div class="sub">Next period ${when}</div></div>
-    ${ps.daysToNext <= 5 ? '<button class="btn small" data-action="period-start">Started today</button>' : ''}</section>`;
+    ${ps.daysToNext <= 5 ? startBtn : ''}</section>`;
 }
 
 function renderScore(date) {
@@ -480,14 +598,41 @@ function animateScore() {
 
 // ── All tasks screen ────────────────────────────────────────────
 
+// How many wears clothes take before washing: a reference, not tracked
+const LAUNDRY_GUIDE = `<details class="section guide"><summary><h2>🧺 How often to wash clothes</h2></summary>
+  <div class="list guide-body">
+    <p><b>Rule of thumb:</b> what touches the skin goes in the laundry after one wear; outer layers worn over a top
+      can take several. Wash sooner after sweating, a smell or a stain, whatever the count.</p>
+    <table>
+      <tr><th>Item</th><th>Wears</th></tr>
+      <tr><td>👖 Jeans, denim</td><td>4–6</td></tr>
+      <tr><td>Trousers, skirts</td><td>2–4</td></tr>
+      <tr><td>🧥 Hoodie, sweatshirt (over a top)</td><td>3–5</td></tr>
+      <tr><td>🧶 Wool or cashmere sweater</td><td>5–10</td></tr>
+      <tr><td>Cotton sweater</td><td>3–5</td></tr>
+      <tr><td>Acrylic or polyester sweater</td><td>2–3</td></tr>
+      <tr><td>Viscose top or dress</td><td>1–2</td></tr>
+      <tr><td>Leggings, sportswear (elastane)</td><td>1</td></tr>
+      <tr><td>👕 T-shirt, top, underwear, socks</td><td>1</td></tr>
+      <tr><td>👙 Bra</td><td>2–3</td></tr>
+    </table>
+    <p><b>By fabric.</b> Wool resists smells: airing it overnight often does instead of a wash; wash cool, dry flat.
+      Cotton is sturdy but stretches out and holds sweat. Acrylic and polyester keep odours, so they need washing sooner.
+      Viscose is weak when wet: cool, gentle wash, no wringing. Elastane loses its stretch from heat: cold wash, no tumble dryer.</p>
+    <p><b>Making it last.</b> Hang things up to air between wears and give an item a day off before wearing it again.</p>
+    <p><b>Want the app to count?</b> Add a task with “+ Add” → “After N–M uses” (e.g. Jeans, 4–6) and tap +1 when you put it on.</p>
+  </div>
+</details>`;
+
 function renderTasks() {
   const groups = Object.keys(GROUPS).map((g) => {
     const items = state.tasks.filter((t) => t.group === g)
       .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
       .map((t) => `<li class="row link-row${t.enabled === false ? ' muted' : ''}" data-action="edit" data-id="${t.id}">
-        <div class="body"><div class="title">${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= today() ? ' · paused' : ''}</div>
+        <div class="body"><div class="title">${ico(t)}${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= today() ? ' · paused' : ''}</div>
         <div class="sub">${esc(scheduleSummary(t))}</div></div><span class="chev">›</span></li>`);
-    return items.length ? `<section class="section"><h2>${GROUPS[g]}</h2><ul class="list">${items.join('')}</ul></section>` : '';
+    const list = items.length ? `<section class="section"><h2>${GROUPS[g]}</h2><ul class="list">${items.join('')}</ul></section>` : '';
+    return g === 'clothes' ? list + LAUNDRY_GUIDE : list;
   });
   return `<header class="top"><div class="date">All tasks</div>
     <button class="btn" data-action="new">+ Add</button></header>${groups.join('')}`;
@@ -500,6 +645,13 @@ const field = (label, html, hint = '') => {
   const tag = html.includes('<label') ? 'div' : 'label';
   return `<${tag} class="field"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</${tag}>`;
 };
+/** A time shown as a button that opens the clock dial; the value travels in a hidden input. */
+const clockField = (name, label, value, hint = '') => `<div class="field"><span>${label}</span>
+  <button type="button" class="timebtn" data-action="clock" data-name="${name}" data-label="${esc(label)}">${esc(value)}</button>
+  <input type="hidden" name="${name}" value="${esc(value)}">${hint ? `<small>${hint}</small>` : ''}</div>`;
+/** A row of radio buttons that looks like a segmented switch. */
+const seg = (name, options, cur) => `<div class="seg">${Object.entries(options).map(([k, v]) =>
+  `<label><input type="radio" name="${name}" value="${k}"${k === cur ? ' checked' : ''}><span>${v}</span></label>`).join('')}</div>`;
 const num = (name, v, min = 0) => `<input type="number" inputmode="numeric" min="${min}" name="${name}" value="${esc(v)}">`;
 
 function rowsEditor(kind, rows) {
@@ -569,9 +721,13 @@ function renderEditor() {
 
   return `<header class="top"><button class="link" data-action="back">‹ Back</button><div class="date">${isNew ? 'New task' : 'Task'}</div><span></span></header>
   <form id="editor" class="form" autocomplete="off">
-    ${field('Name', `<input name="name" value="${esc(t.name)}" required>`)}
+    <div class="namerow">
+      ${field('Icon', `<input name="icon" value="${esc(t.icon || '')}" maxlength="8" placeholder="🙂" aria-label="Emoji">`)}
+      ${field('Name', `<input name="name" value="${esc(t.name)}" required>`)}
+    </div>
     <div class="two">
-      ${field('Group', `<select name="group">${Object.entries(GROUPS).map(([k, v]) => `<option value="${k}"${k === t.group ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
+      ${field('Group', `<select name="group">${Object.entries(GROUPS)
+        .filter(([k]) => k !== 'midday' || state.settings.middayOn !== false || t.group === 'midday').map(([k, v]) => `<option value="${k}"${k === t.group ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
       ${field('How often', `<select name="kind" data-action="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}"${k === t.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
     </div>
     ${specific}
@@ -613,6 +769,7 @@ function collectForm() {
   const fd = new FormData(form);
   const t = view.draft;
   t.name = (fd.get('name') || '').trim() || 'Untitled';
+  t.icon = (fd.get('icon') || '').trim();
   t.group = fd.get('group');
   t.note = fd.get('note') || '';
   t.enabled = fd.get('enabled') === 'on';
@@ -693,13 +850,39 @@ function renderSettings() {
           ${field('Allergic to', `<textarea name="allergies" rows="2">${esc(s.allergies)}</textarea>`)}
         </div>
         ${field('Other notes about my skin', `<textarea name="notes" rows="3" placeholder="what dried it out, what worked, …">${esc(s.notes)}</textarea>`)}
-        <label class="chip"><input type="checkbox" name="noBra"${s.noBra ? ' checked' : ''}> I don’t wear a bra</label>
+        ${field('Bra', `<select name="braMode">${opt(BRA_MODES, s.braMode)}</select>`, 'Every day: it’s in the daily routine. Some days: also there, with “not today”.')}
+      </div>
+    </section>
+    <section class="section"><h2>Time of day</h2>
+      <div class="form">
+        <p class="warn" data-settings-error hidden></p>
+        <label class="chip"><input type="checkbox" name="middayOn"${s.middayOn !== false ? ' checked' : ''}> Midday routine (e.g. brushing after lunch)</label>
+        <div class="three${s.middayOn !== false ? '' : ' no-midday'}">
+          ${clockField('morningStart', 'Morning from', s.morningStart)}
+          <div data-show="midday"${s.middayOn !== false ? '' : ' hidden'}>${clockField('middayStart', 'Midday from', s.middayStart)}</div>
+          ${clockField('eveningStart', 'Evening from', s.eveningStart)}
+        </div>
+        <small class="sub">The current part of the day is shown first; later ones stay folded until their time. After midnight it’s still evening until you start a new day.</small>
+      </div>
+    </section>
+    <section class="section"><h2>Look</h2>
+      <div class="form">
+        <div class="field"><span>Theme</span>
+          ${seg('theme', THEMES, s.theme || 'system')}
+        </div>
+        <div class="field"><span>Emoji skin tone</span>
+          ${seg('emojiTone', Object.fromEntries(TONES.map((t) => [t, `✋${t}`])), s.emojiTone || '')}
+        </div>
+        <div class="field"><span>People in emoji</span>
+          ${seg('emojiGender', EMOJI_GENDERS, s.emojiGender || '')}
+          <small>For icons with a person, like hair 👩 or haircut 💇.</small>
+        </div>
       </div>
     </section>
     <section class="section"><h2>Plan and cycle</h2>
       <div class="form">
         <div class="two">
-          ${field('New day after', `<input type="time" name="dayStart" value="${esc(s.dayStart || '00:00')}">`, 'The day only changes when you tap “Start new day”. After this time the app offers it.')}
+          ${clockField('dayStart', 'New day after', s.dayStart || '00:00', 'The day only changes when you tap “Start new day”. After this time the app offers it.')}
           ${field('Routine start', `<input type="date" name="planStart" value="${esc(s.planStart || '')}">`, 'Week-by-week plans count from this date.')}
         </div>
         <div class="two">
@@ -817,6 +1000,87 @@ async function enableReminders() {
   await checkReminders();
 }
 
+// ── Clock dial (12-hour face, like an alarm clock: hour first, then minutes) ──
+
+function openClock(title, value, onPick) {
+  let [h, m] = String(value || '00:00').split(':').map(Number);
+  let mode = 'h';
+  const C = 120, RAD = 92;
+  const pos = (i, n) => {
+    const a = (i / n) * 2 * Math.PI;
+    return [C + RAD * Math.sin(a), C - RAD * Math.cos(a)];
+  };
+  const p2 = (n) => String(n).padStart(2, '0');
+  const box = document.createElement('div');
+  box.className = 'clock-overlay';
+  box.innerHTML = `<div class="clock-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="clock-title">${esc(title)}</div>
+    <div class="clock-read">
+      <button type="button" data-k="h"></button><span>:</span><button type="button" data-k="m"></button>
+      <div class="ampm"><button type="button" data-ap="am">AM</button><button type="button" data-ap="pm">PM</button></div>
+    </div>
+    <svg class="dial" viewBox="0 0 240 240"><circle cx="${C}" cy="${C}" r="116" class="d-face"/>
+      <line x1="${C}" y1="${C}" class="d-hand"/><circle r="18" class="d-knob"/><circle cx="${C}" cy="${C}" r="3" class="d-pin"/>
+      <g class="d-nums"></g></svg>
+    <div class="actions clock-actions"><button type="button" class="btn quiet" data-k="cancel">Cancel</button>
+      <button type="button" class="btn primary" data-k="ok">OK</button></div>
+  </div>`;
+  const svg = box.querySelector('svg');
+  const draw = () => {
+    const pm = h >= 12;
+    box.querySelector('[data-k=h]').textContent = p2(h % 12 || 12);
+    box.querySelector('[data-k=m]').textContent = p2(m);
+    box.querySelector('[data-k=h]').classList.toggle('on', mode === 'h');
+    box.querySelector('[data-k=m]').classList.toggle('on', mode === 'm');
+    box.querySelector('[data-ap=am]').classList.toggle('on', !pm);
+    box.querySelector('[data-ap=pm]').classList.toggle('on', pm);
+    const sel = mode === 'h' ? h % 12 : m / 5;
+    box.querySelector('.d-nums').innerHTML = Array.from({ length: 12 }, (_, i) => {
+      const [x, y] = pos(i, 12);
+      const label = mode === 'h' ? (i || 12) : p2(i * 5);
+      return `<text x="${x}" y="${y}"${i === sel ? ' class="on"' : ''}>${label}</text>`;
+    }).join('');
+    const [x, y] = mode === 'h' ? pos(h % 12, 12) : pos(m, 60);
+    const hand = box.querySelector('.d-hand');
+    hand.setAttribute('x2', x); hand.setAttribute('y2', y);
+    const knob = box.querySelector('.d-knob');
+    knob.setAttribute('cx', x); knob.setAttribute('cy', y);
+  };
+  // angle from 12 o'clock, clockwise → nearest hour, or nearest 5 minutes
+  const pick = (e) => {
+    const r = svg.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const step = Math.round(((Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360) / 30) % 12;
+    if (mode === 'h') h = step + (h >= 12 ? 12 : 0);
+    else m = step * 5;
+    draw();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+  let dragging = false;
+  svg.addEventListener('pointerdown', (e) => { dragging = true; svg.setPointerCapture(e.pointerId); pick(e); });
+  svg.addEventListener('pointermove', (e) => { if (dragging) pick(e); });
+  svg.addEventListener('pointerup', () => {
+    if (!dragging) return;
+    dragging = false;
+    if (mode === 'h') { mode = 'm'; draw(); }
+  });
+  box.addEventListener('click', (e) => {
+    if (e.target === box) return close();
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.ap) h = (h % 12) + (b.dataset.ap === 'pm' ? 12 : 0);
+    else if (b.dataset.k === 'h' || b.dataset.k === 'm') mode = b.dataset.k;
+    else if (b.dataset.k === 'cancel') return close();
+    else if (b.dataset.k === 'ok') { onPick(`${p2(h)}:${p2(m)}`); return close(); }
+    draw();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(box);
+  draw();
+  box.querySelector('[data-k=ok]').focus();
+}
+
 // ── Rendering and events ────────────────────────────────────────
 
 const app = document.getElementById('app');
@@ -890,6 +1154,11 @@ const actions = {
     }
   },
   'dismiss-notice'() { view.notice = null; },
+  clock(_, el) {
+    const input = el.parentElement.querySelector(`input[name="${el.dataset.name}"]`);
+    openClock(el.dataset.label, input.value, (v) => { input.value = v; el.textContent = v; });
+    return 'noop';
+  },
   'end-day'() {
     state.day.ended = true;
     save();
@@ -903,7 +1172,7 @@ const actions = {
     // the next day, or today's calendar date if more days have passed (e.g. after a trip)
     const next = addDays(state.day.current, 1);
     const cal = calendarDay();
-    state.day = { current: cal > next ? cal : next, ended: false };
+    state.day = { current: cal > next ? cal : next, ended: false, startedTs: Date.now() };
     view.lastScore = undefined;
     save();
     window.scrollTo(0, 0);
@@ -962,6 +1231,10 @@ const actions = {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return 'noop';
+  },
+  'period-not-today'() {
+    state.periodNotToday = today();
+    save();
   },
   'period-start'() {
     const d = today();
@@ -1041,13 +1314,20 @@ app.addEventListener('click', (e) => {
   if (fn(el.dataset.id, el) !== 'noop') render();
 });
 
+// Remember which folded sections are open; 'toggle' doesn't bubble, so listen in the capture phase
+app.addEventListener('toggle', (e) => {
+  const key = e.target.dataset?.key;
+  if (!key) return;
+  if (e.target.open) view.open.add(key); else view.open.delete(key);
+}, true);
+
 app.addEventListener('change', (e) => {
   const el = e.target;
   if (el.form?.id === 'product' && el.name === 'type') {
     const fd = new FormData(el.form);
     const p = view.product;
     Object.assign(p, { name: fd.get('name') || '', type: el.value, note: fd.get('note') || '', skinTypes: fd.getAll('skinTypes') });
-    if (!state.products.some((x) => x.id === p.id)) p.usedIn = PRODUCT_TASK[el.value] ? [PRODUCT_TASK[el.value]] : [];
+    if (!state.products.some((x) => x.id === p.id)) p.usedIn = [].concat(PRODUCT_TASK[el.value] || []);
     render();
     return;
   }
@@ -1068,6 +1348,11 @@ app.addEventListener('change', (e) => {
     const show = el.name === 'skinType' ? el.value === 'combination' : el.checked;
     const box = app.querySelector(`[data-show="${el.name === 'skinType' ? 'combination' : 'allergies'}"]`);
     if (box) box.hidden = !show;
+    return;
+  }
+  if (el.name === 'middayOn') {
+    app.querySelector('[data-show="midday"]').hidden = !el.checked;
+    el.closest('.form').querySelector('.three').classList.toggle('no-midday', !el.checked);
     return;
   }
   if (el.dataset.action === 'kind') {
@@ -1132,7 +1417,20 @@ app.addEventListener('submit', (e) => {
     go('products');
   } else if (e.target.id === 'settings') {
     const fd = new FormData(e.target);
-    const noBra = fd.get('noBra') === 'on';
+    const braMode = fd.get('braMode') || 'sometimes';
+    const middayOn = fd.get('middayOn') === 'on';
+    const parts = ['morningStart', 'middayStart', 'eveningStart'].map((k) => fd.get(k) || state.settings[k]);
+    const ordered = middayOn ? parts[0] < parts[1] && parts[1] < parts[2] : parts[0] < parts[2];
+    if (!ordered) {
+      // shown in place, so the rest of the unsaved form stays as it is
+      const warn = app.querySelector('[data-settings-error]');
+      warn.textContent = middayOn
+        ? 'Morning, midday and evening should start in that order during the day.'
+        : 'Morning should start before evening.';
+      warn.hidden = false;
+      warn.scrollIntoView({ block: 'center' });
+      return;
+    }
     Object.assign(state.settings, {
       age: parseInt(fd.get('age'), 10) || null,
       skinType: fd.get('skinType') || '',
@@ -1140,15 +1438,23 @@ app.addEventListener('submit', (e) => {
       hasAllergies: fd.get('hasAllergies') === 'on',
       allergies: fd.get('allergies') || '',
       notes: fd.get('notes') || '',
-      noBra,
+      braMode,
       planStart: fd.get('planStart') || state.settings.planStart,
       dayStart: fd.get('dayStart') || '00:00',
+      middayOn,
+      morningStart: parts[0],
+      middayStart: parts[1],
+      eveningStart: parts[2],
+      theme: fd.get('theme') || 'system',
+      emojiTone: fd.get('emojiTone') || '',
+      emojiGender: fd.get('emojiGender') || '',
       cycleLength: parseInt(fd.get('cycleLength'), 10) || state.settings.cycleLength,
       periodLength: parseInt(fd.get('periodLength'), 10) || state.settings.periodLength,
     });
     const bra = state.tasks.find((t) => t.id === 'bra');
-    if (bra) bra.enabled = !noBra;
+    if (bra) bra.enabled = braMode !== 'none';
     save();
+    applyTheme();
     go('today');
   }
 });
@@ -1159,6 +1465,14 @@ document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && view.tab === 'today') render();
 });
+// While the app stays open: refold Today when morning turns into midday, and so on
+let shownPart = currentPart();
+setInterval(() => {
+  const p = currentPart();
+  if (p === shownPart) return;
+  shownPart = p;
+  if (view.tab === 'today' && document.visibilityState === 'visible') render();
+}, 60000);
 
 try { navigator.storage?.persist?.(); } catch { /* not critical */ }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1177,4 +1491,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   reminders.status = 'no-sw';
 }
 
+applyTheme();
 render();

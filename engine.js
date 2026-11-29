@@ -23,6 +23,38 @@ export function todayStr(now = new Date(), dayStart = '00:00') {
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
 
+// ── Parts of the day ────────────────────────────────────────────
+
+export const PARTS = ['morning', 'midday', 'evening'];
+
+/** The parts in use: midday can be turned off, leaving just morning and evening. */
+export const partsOf = (settings = {}) => (settings.middayOn === false ? ['morning', 'evening'] : PARTS);
+
+const minutesOf = (hhmm) => {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+
+/**
+ * Which part of the day it is: 'morning' | 'midday' | 'evening'.
+ * Between evening start and morning start it's still evening (staying up late), unless the day
+ * was started during this night (startedTs: woke up early and tapped “Start new day”), then morning.
+ */
+export function dayPart(now = new Date(), settings = {}, startedTs = null) {
+  const m = now.getHours() * 60 + now.getMinutes();
+  const morning = minutesOf(settings.morningStart || '06:00');
+  const evening = minutesOf(settings.eveningStart || '18:00');
+  // without a midday part, morning lasts until the evening
+  const midday = settings.middayOn === false ? evening : minutesOf(settings.middayStart || '12:00');
+  if (m >= morning && m < midday) return 'morning';
+  if (m >= midday && m < evening) return 'midday';
+  // Night: when did it begin (the latest evening start before now)?
+  const nightStart = new Date(now);
+  nightStart.setHours(Math.floor(evening / 60), evening % 60, 0, 0);
+  if (m < evening) nightStart.setDate(nightStart.getDate() - 1);
+  return startedTs && startedTs > nightStart.getTime() ? 'morning' : 'evening';
+}
+
 export function addDays(s, n) {
   return fmtUTC(parseDate(s) + n * DAY);
 }

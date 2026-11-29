@@ -10,9 +10,17 @@ export const DEFAULT_SETTINGS = {
   hasAllergies: false,
   allergies: '',
   notes: '',
-  noBra: false,
+  braMode: 'sometimes', // 'daily' | 'sometimes' | 'none' (hidden)
   planStart: null, // set to the first launch date; week-by-week plans count from it
   dayStart: '04:00', // check-offs before this time still count for the previous day
+  // Parts of the day: routine groups of later parts stay folded until their time comes
+  morningStart: '06:00',
+  middayOn: true, // off: just morning and evening
+  middayStart: '12:00',
+  eveningStart: '18:00',
+  theme: 'system', // 'system' | 'light' | 'dark'
+  emojiTone: '', // skin tone modifier for people emoji ('' = the default yellow)
+  emojiGender: '', // '' (as set) | 'female' | 'male' | 'neutral'
   cycleLength: 28, // approximate; replaced by the real average once there's enough data
   periodLength: 5,
 };
@@ -47,13 +55,15 @@ export const PRODUCT_TYPES = {
   dandruff: 'Anti-dandruff shampoo',
   conditioner: 'Conditioner',
   bodywash: 'Shower gel / body wash',
+  toothpaste: 'Toothpaste / mouth care',
   body: 'Body care',
   makeup: 'Makeup',
   other: 'Other',
 };
 
-/** Which routine task a new product of each type is attached to by default. */
+/** Which routine task(s) a new product of each type is attached to by default. */
 export const PRODUCT_TASK = {
+  toothpaste: ['teeth-am', 'teeth-pm'],
   cleanser: 'wash',
   toner: 'tonic',
   moisturizer: 'cream',
@@ -68,6 +78,7 @@ export const PRODUCT_TASK = {
 
 export const GROUPS = {
   morning: 'Morning',
+  midday: 'Midday',
   evening: 'Evening',
   daily: 'Every day',
   hair: 'Hair',
@@ -94,6 +105,7 @@ export const DEFAULT_TASKS = [
   // ── Evening routine ───────────────────────────────────────────
   {
     id: 'wash',
+    icon: '🫧',
     productTypes: ['cleanser'],
     name: 'Cleanse face',
     group: 'evening',
@@ -105,6 +117,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'mask',
+    icon: '🎭',
     productTypes: ['exfoliant'],
     name: 'Exfoliating mask',
     group: 'evening',
@@ -119,6 +132,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'tonic',
+    icon: '💦',
     productTypes: ['toner'],
     name: 'Toner',
     group: 'evening',
@@ -130,6 +144,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'cream',
+    icon: '💧',
     productTypes: ['moisturizer', 'eye'],
     name: 'Moisturizer',
     group: 'evening',
@@ -138,6 +153,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'retinol',
+    icon: '🧪',
     productTypes: ['retinoid', 'serum'],
     name: 'Retinoid',
     group: 'evening',
@@ -149,9 +165,31 @@ export const DEFAULT_TASKS = [
       'Start slowly (twice a week). Some flaking and a few pimples in the first 2–4 weeks are normal. Not under the eyes at first. Not during pregnancy or when planning one. Use SPF during the day.',
   },
 
+  {
+    id: 'teeth-pm',
+    icon: '🦷',
+    productTypes: ['toothpaste'],
+    name: 'Brush teeth',
+    group: 'evening',
+    kind: 'daily',
+    order: 5,
+    note: 'Two minutes. Another brushing (e.g. after lunch) can be its own task in Midday.',
+  },
+
   // ── Morning ──────────────────────────────────────────────────
   {
+    id: 'teeth-am',
+    icon: '🦷',
+    productTypes: ['toothpaste'],
+    name: 'Brush teeth',
+    group: 'morning',
+    kind: 'daily',
+    order: 5,
+    note: 'Two minutes.',
+  },
+  {
     id: 'spf',
+    icon: '🕶️',
     productTypes: ['spf'],
     name: 'SPF',
     group: 'morning',
@@ -170,12 +208,13 @@ export const DEFAULT_TASKS = [
   },
 
   // ── Every day ────────────────────────────────────────────────
-  { id: 'underwear', name: 'Change underwear', group: 'daily', kind: 'daily', productTypes: [] },
-  { id: 'socks', name: 'Change socks', group: 'daily', kind: 'daily', productTypes: [] },
+  { id: 'underwear', icon: '🩲', name: 'Change underwear', group: 'daily', kind: 'daily', productTypes: [] },
+  { id: 'socks', icon: '🧦', name: 'Change socks', group: 'daily', kind: 'daily', productTypes: [] },
 
   // ── Hair ─────────────────────────────────────────────────────
   {
     id: 'hair',
+    icon: '👩',
     productTypes: ['shampoo', 'dandruff', 'conditioner'],
     name: 'Hair wash',
     group: 'hair',
@@ -184,10 +223,44 @@ export const DEFAULT_TASKS = [
     withShower: true,
     note: 'Add a second step to alternate shampoos, e.g. regular → anti-dandruff + conditioner.',
   },
+  {
+    id: 'hairbrush',
+    icon: '🪮',
+    productTypes: [],
+    name: 'Wash hairbrush and combs',
+    group: 'hair',
+    kind: 'cycle',
+    steps: [{ label: 'Wash', min: 7, max: 14 }],
+    note: 'Pull out the hair, then wash in warm water with a little shampoo, rinse and let dry bristles down.',
+  },
+  {
+    id: 'haircut',
+    icon: '💇',
+    productTypes: [],
+    name: 'Haircut',
+    group: 'hair',
+    kind: 'cycle',
+    steps: [{ label: 'Haircut', min: 42, max: 84 }],
+    note: 'Trimming the ends every 6–12 weeks keeps split ends away; set your own interval.',
+  },
+
+  // ── Health ───────────────────────────────────────────────────
+  {
+    id: 'toothbrush',
+    icon: '🪥',
+    productTypes: [],
+    name: 'Toothbrush',
+    group: 'health',
+    kind: 'cycle',
+    showStep: true,
+    steps: [{ label: 'Change', min: 60, max: 90 }],
+    note: 'Every 2–3 months, or sooner if the bristles splay out or after being ill.',
+  },
 
   // ── Bed ──────────────────────────────────────────────────────
   {
     id: 'pillowcase',
+    icon: '☁️',
     productTypes: [],
     name: 'Pillowcase',
     group: 'bed',
@@ -201,6 +274,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'bedding',
+    icon: '🛏️',
     productTypes: [],
     name: 'Sheet and duvet cover',
     group: 'bed',
@@ -213,6 +287,7 @@ export const DEFAULT_TASKS = [
   // ── Towels ───────────────────────────────────────────────────
   {
     id: 'facetowel',
+    icon: '😌',
     productTypes: [],
     name: 'Face towel',
     group: 'towels',
@@ -221,7 +296,19 @@ export const DEFAULT_TASKS = [
     steps: [{ label: 'Change', min: 2, max: 3 }],
   },
   {
+    id: 'handtowel',
+    icon: '🤲',
+    productTypes: [],
+    name: 'Hand towel',
+    group: 'towels',
+    kind: 'cycle',
+    earlyBonus: true,
+    steps: [{ label: 'Change', min: 2, max: 4 }],
+    note: 'Hands get dried on it many times a day, so it gets damp and dirty quickly.',
+  },
+  {
     id: 'bathtowel',
+    icon: '🛁',
     productTypes: [],
     name: 'Bath towel',
     group: 'towels',
@@ -229,14 +316,15 @@ export const DEFAULT_TASKS = [
     earlyBonus: true,
     min: 3,
     max: 4,
-    useLabel: 'shower',
+    useLabel: 'showers',
     autoUse: 'shower',
-    note: 'Counts +1 by itself when you check off a shower; tap +1 for extra uses.',
+    note: 'Counts by itself when you check off a shower and shows up when it’s time to change. Used it without a shower? Tap “+1 extra use”.',
   },
 
   // ── Clothes ──────────────────────────────────────────────────
   {
     id: 'sleeptee',
+    icon: '🌙',
     productTypes: [],
     name: 'Sleep T-shirt',
     group: 'clothes',
@@ -247,6 +335,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'daytee',
+    icon: '☀️',
     productTypes: [],
     name: 'Day T-shirt',
     group: 'clothes',
@@ -257,30 +346,22 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'bra',
+    icon: '👙',
     productTypes: [],
     name: 'Bra',
     group: 'clothes',
     kind: 'uses',
+    wear: true, // listed in the daily routine: checked off on days it's worn
     min: 2,
     max: 3,
-    useLabel: 'worn',
-    note: 'Tap +1 when you put it on.',
-  },
-  {
-    id: 'jeans',
-    productTypes: [],
-    name: 'Jeans',
-    group: 'clothes',
-    kind: 'uses',
-    min: 4,
-    max: 6,
-    useLabel: 'worn',
-    note: 'Tap +1 when you put them on.',
+    useLabel: 'wears',
+    note: 'Check it off on days you wear it; after 2–3 wears put it in the laundry. Settings: every day, some days, or not at all.',
   },
 
   // ── Period (shown only during a period) ───────────────────────
   {
     id: 'pad',
+    icon: '🩸',
     productTypes: [],
     name: 'Change pad',
     group: 'period',
@@ -292,6 +373,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'intimate',
+    icon: '🌸',
     productTypes: ['body', 'other'],
     name: 'Intimate wash',
     group: 'period',
@@ -303,6 +385,7 @@ export const DEFAULT_TASKS = [
   // ── Body ─────────────────────────────────────────────────────
   {
     id: 'shower',
+    icon: '🚿',
     productTypes: ['bodywash', 'body'],
     name: 'Shower',
     group: 'body',
@@ -312,6 +395,7 @@ export const DEFAULT_TASKS = [
   },
   {
     id: 'depilation',
+    icon: '🪒',
     productTypes: ['body', 'other'],
     name: 'Hair removal',
     group: 'body',
