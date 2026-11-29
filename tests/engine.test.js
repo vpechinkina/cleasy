@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   todayStr, addDays, diffDays, weekday, isScheduled, blockReason, cycleInfo, usesInfo,
-  careScore, dayRequired, periodStatus, hoursInfo, dayPart,
+  careScore, dayRequired, periodStatus, hoursInfo, dayPart, illnessStatus, lastIllnessEnd, postponedUntil, postponeMax,
 } from '../engine.js';
 import { DEFAULT_TASKS, DEFAULT_SETTINGS } from '../defaults.js';
 
@@ -58,7 +58,7 @@ test('toner is off on retinol evenings', () => {
 });
 
 test('toner is off on mask evenings (Sunday)', () => {
-  assert.match(blockReason(byId.tonic, '2026-11-29', byId, []), /mask/);
+  assert.match(blockReason(byId.tonic, '2026-11-29', byId, []), /Exfoliation/);
 });
 
 test('mask: not on a retinol day and not the day after', () => {
@@ -264,4 +264,50 @@ test('midday turned off: its tasks are not required', () => {
   const off = dayRequired([lunch], [], '2026-12-01', { ...SETTINGS, middayOn: false });
   assert.equal(on.length, 1);
   assert.equal(off.length, 0);
+});
+
+// ── Illness ─────────────────────────────────────────────────────
+
+test('illness: ongoing until marked better', () => {
+  const ill = [{ start: '2026-12-01' }];
+  assert.deepEqual(illnessStatus(ill, '2026-11-30'), { ill: false });
+  const st = illnessStatus(ill, '2026-12-03');
+  assert.equal(st.ill, true);
+  assert.equal(st.day, 3);
+  assert.equal(st.endOpen, true);
+  assert.equal(illnessStatus([{ start: '2026-12-01', end: '2026-12-04' }], '2026-12-03').ill, true);
+  assert.equal(illnessStatus([{ start: '2026-12-01', end: '2026-12-04' }], '2026-12-04').ill, false); // felt better that day
+  assert.equal(lastIllnessEnd([{ start: '2026-12-01' }], '2026-12-05'), null);
+  assert.equal(lastIllnessEnd([{ start: '2026-11-01', end: '2026-11-05' }, { start: '2026-12-01', end: '2026-12-04' }], '2026-12-10'), '2026-12-04');
+});
+
+test('toothbrush is due after being ill, until it is changed', () => {
+  const t = { ...byId.toothbrush, lastDate: '2026-11-20' };
+  const ctx = { ...SETTINGS, illnesses: [{ start: '2026-11-25', end: '2026-11-29' }] };
+  assert.equal(cycleInfo(t, [], '2026-11-28', ctx).status, 'early'); // still ill: not yet
+  const info = cycleInfo(t, [], '2026-11-29', ctx);
+  assert.equal(info.status, 'due');
+  assert.equal(info.afterIllness, true);
+  assert.ok(dayRequired([t], [], '2026-11-29', ctx).some((x) => x.t.id === 'toothbrush'));
+  // changed after recovering: back to the usual interval
+  const evs = [ev('toothbrush', '2026-11-30')];
+  assert.equal(cycleInfo(t, evs, '2026-12-01', ctx).status, 'early');
+  // tasks without the flag don't care
+  assert.equal(cycleInfo({ ...t, afterIllness: false }, [], '2026-11-29', ctx).status, 'early');
+});
+
+// ── Postpone ────────────────────────────────────────────────────
+
+test('postponed due task: out of the score until it comes back, history kept', () => {
+  const t = { ...byId.bedding, lastDate: '2026-11-01' }; // 7–14 days: overdue
+  const p = { id: 'p', taskId: 'bedding', type: 'postpone', date: '2026-11-29', until: '2026-12-02', ts: 1 };
+  assert.equal(postponeMax(cycleInfo(t, [], '2026-11-29', SETTINGS)), 7);
+  assert.equal(postponedUntil([p], 'bedding', '2026-11-28'), null);
+  assert.equal(postponedUntil([p], 'bedding', '2026-12-01'), '2026-12-02');
+  assert.equal(postponedUntil([p], 'bedding', '2026-12-02'), null);
+  const req = (d) => dayRequired([t], [p], d, SETTINGS).some((x) => x.t.id === 'bedding');
+  assert.equal(req('2026-11-28'), true); // before the postponement: still counted as missed
+  assert.equal(req('2026-11-29'), false);
+  assert.equal(req('2026-12-01'), false);
+  assert.equal(req('2026-12-02'), true); // back again
 });

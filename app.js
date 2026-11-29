@@ -1,16 +1,16 @@
 import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
-  cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, careScore, SCORE, dayPart, partsOf,
+  cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, illnessStatus, postponedUntil, postponeMax, careScore, SCORE, dayPart, partsOf,
 } from './engine.js';
 import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 
 const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.11'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-11-29.13'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 const BRA_MODES = { daily: 'I wear one every day', sometimes: 'Some days', none: 'I don’t wear one' };
 const EMOJI_GENDERS = { neutral: '🧑 Person', female: '👩 Woman', male: '👨 Man' };
-const SETTINGS_CATS = { info: 'Info', clothes: 'Clothes', timings: 'Timings', cycle: 'Cycle', look: 'Look', app: 'App' };
+const SETTINGS_CATS = { info: 'Info', clothes: 'Clothes', timings: 'Timings', cycle: 'Health', look: 'Look', app: 'App' };
 const THEMES = { system: 'Like the phone', light: '☀ Light', dark: '☾ Dark' };
 
 // ── Storage ─────────────────────────────────────────────────────
@@ -20,7 +20,7 @@ function clone(x) {
 }
 
 function freshState() {
-  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], products: [], seenWarnings: [], removedDefaults: [], day: null };
+  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], illnesses: [], products: [], seenWarnings: [], removedDefaults: [], day: null };
 }
 
 const DEFAULT_BY_ID = Object.fromEntries(DEFAULT_TASKS.map((t) => [t.id, t]));
@@ -37,6 +37,7 @@ function load() {
   s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
   s.events = s.events || [];
   s.periods = s.periods || [];
+  s.illnesses = s.illnesses || [];
   s.products = s.products || [];
   s.seenWarnings = s.seenWarnings || [];
   // The current day changes only when the user taps “Start new day” (after sleeping), never by the clock
@@ -69,8 +70,14 @@ function load() {
       note: ['Counts +1 by itself when you check off a shower; tap +1 for extra uses.', DEFAULT_BY_ID.bathtowel.note],
     },
     bra: { useLabel: ['worn', 'wears'], note: ['Tap +1 when you put it on.', DEFAULT_BY_ID.bra.note] },
-    mask: { icon: ['🧖‍♀️', '🎭'] },
-    cream: { icon: ['🧴', '💧'] },
+    mask: { icon: ['🧖‍♀️', '🎭'], name: ['Exfoliating mask', 'Exfoliation'] },
+    cream: { icon: ['🧴', '💧'], name: ['Moisturizer', 'Moisturizing'] },
+    // product-named steps got general names; the products are shown under the name
+    wash: { name: ['Cleanse face', 'Cleansing'] },
+    tonic: { name: ['Toner', 'Toning'] },
+    retinol: { name: ['Retinoid', 'Retinoid treatment'] },
+    spf: { name: ['SPF', 'Sun protection'] },
+    toothbrush: { note: ['Every 2–3 months, or sooner if the bristles splay out or after being ill.', DEFAULT_BY_ID.toothbrush.note] },
     pillowcase: { icon: ['💤', '☁️'] },
     facetowel: { icon: ['🧽', '😌'] },
     hair: { icon: ['💇‍♀️', '👩'] },
@@ -142,8 +149,8 @@ function calendarDay() {
 function currentPart() {
   return dayPart(new Date(), state.settings, state.day?.startedTs);
 }
-/** Settings + periods: the context schedules are evaluated in. */
-const ctx = () => ({ ...state.settings, periods: state.periods });
+/** Settings + periods + illnesses: the context schedules are evaluated in. */
+const ctx = () => ({ ...state.settings, periods: state.periods, illnesses: state.illnesses });
 // Light/dark theme: “system” follows the phone, otherwise it's fixed
 const themeMetas = [...document.querySelectorAll('meta[name=theme-color]')].map((m) => [m, m.content]);
 function applyTheme() {
@@ -231,11 +238,15 @@ function scheduleSummary(t) {
 const accepts = (t, type) => !Array.isArray(t.productTypes) || t.productTypes.includes(type);
 const productsOf = (t) => (t.products || []).map((id) => state.products.find((p) => p.id === id)).filter(Boolean);
 
-/** Short “how to” line: products, water first, how long to leave on, rinse off. */
+/** The products attached to a task, shown as a line under its general name (Moisturizing → CeraVe). */
+function prodLine(t) {
+  const prods = productsOf(t);
+  return prods.length ? `<div class="prods">${esc(prods.map((p) => p.name).join(' · '))}</div>` : '';
+}
+
+/** Short “how to” line: water first, how long to leave on, rinse off. */
 function howTo(t) {
   const parts = [];
-  const prods = productsOf(t);
-  if (prods.length) parts.push(prods.map((p) => p.name).join(' + '));
   if (t.waterBefore) parts.push('wet with water first');
   if (t.leaveMin) parts.push(`leave on ${t.leaveMin} min`);
   if (t.rinseAfter && t.leaveMin) parts.push('then rinse');
@@ -278,13 +289,14 @@ function personalEmoji(icon) {
 }
 const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
 
-function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '' }) {
+/** hold: a long press offers “Postpone for…” up to this many days (due tasks only). */
+function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '', hold = 0 }) {
   const check = muted
     ? '<span class="check ghost" aria-hidden="true"></span>'
     : `<button class="check${done ? ' on' : ''}" data-action="${action}" data-id="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Undo' : 'Done'}"></button>`;
-  return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}">
+  return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}" data-row="${t.id}"${hold ? ` data-hold="${hold}"` : ''}>
     ${check}
-    <div class="body"><div class="title">${ico(t)}${esc(title)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
+    <div class="body"><div class="title">${ico(t)}${esc(title)}</div>${prodLine(t)}${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
     ${infoBtn(t)}
   </li>`;
 }
@@ -376,15 +388,15 @@ function renderToday() {
 
   // Tasks to do together with the shower: due or doable today and not done yet
   const withShower = live.filter((t) => t.withShower && t.kind === 'cycle' && t.id !== 'shower' &&
-    !(t.pausedUntil && date <= t.pausedUntil)).map((t) => ({ t, info: cycleInfo(t, ev, date, state.settings) }))
-    .filter(({ info }) => !info.doneToday && ['window', 'due', 'overdue'].includes(info.status))
+    !(t.pausedUntil && date <= t.pausedUntil)).map((t) => ({ t, info: cycleInfo(t, ev, date, cx) }))
+    .filter(({ t, info }) => !info.doneToday && ['window', 'due', 'overdue'].includes(info.status) && !postponedUntil(ev, t.id, date))
     .map(({ t, info }) => cycleTitle(t, info.step));
   const companions = (t) => (t.id === 'shower' && withShower.length ? `with it: ${esc(withShower.join(', '))}` : '');
 
   for (const t of live) {
     if (t.kind === 'cycle') {
       if (t.pausedUntil && date <= t.pausedUntil) continue;
-      const info = cycleInfo(t, ev, date, state.settings);
+      const info = cycleInfo(t, ev, date, cx);
       const step = info.doneToday ? info.doneTodayStep : info.step;
       const title = cycleTitle(t, step);
       const phase = info.phase ? ` · now every ${range(info.min, info.max)} days` : '';
@@ -395,6 +407,12 @@ function renderToday() {
           sub: early ? `done ${days(ahead)} ahead of schedule · +${ahead}` : 'done today' }) });
         continue;
       }
+      const back = postponedUntil(ev, t.id, date);
+      if (back) {
+        soon.push({ k: diffDays(date, back), html: row({ t, title, muted: true,
+          sub: `postponed until ${shortDate(back)} · <button class="link" data-action="unpostpone" data-id="${t.id}">bring back</button>` }) });
+        continue;
+      }
       if (info.status === 'early') {
         soon.push({ k: info.daysLeft, html: row({ t, title, muted: true,
           sub: `in ${days(info.daysLeft)}${info.last ? ` · last time ${shortDate(info.last)}` : ''}` }) });
@@ -403,13 +421,14 @@ function renderToday() {
       let sub;
       if (info.status === 'unknown') sub = 'not logged yet';
       else if (info.status === 'window') sub = `can do today · ${days(info.since)} since last${phase}`;
+      else if (info.afterIllness) sub = `after being ill${info.since !== null ? ` · ${days(info.since)} since last` : ''}`;
       else if (info.status === 'due') sub = `due today · ${days(info.since)} since last${phase}`;
       else sub = `due, whenever you can · ${days(info.since)} since last${phase}`;
       sub = joinSub(sub, howTo(t), companions(t));
       if (info.status === 'window') {
         may.push({ k: info.since, html: row({ t, title, sub }) });
       } else {
-        now.push({ k: info.status === 'overdue' ? 100 + info.overBy : 50, html: row({ t, title, sub }) });
+        now.push({ k: info.status === 'overdue' ? 100 + info.overBy : 50, html: row({ t, title, sub, hold: postponeMax(info) }) });
       }
     } else if (t.kind === 'uses') {
       const info = usesInfo(t, ev);
@@ -511,7 +530,7 @@ function renderToday() {
     newDayBanner,
     view.notice ? `<section class="notice"><p>${esc(view.notice)}</p><button class="btn small" data-action="dismiss-notice">Got it</button></section>` : '',
     renderScore(date),
-    renderPeriodCard(ps),
+    renderFeelingCard(ps, illnessStatus(state.illnesses, date)),
     body,
   ].join('');
 }
@@ -540,23 +559,42 @@ function nextStep(items) {
   return x.t.kind === 'cycle' ? cycleTitle(x.t, x.info.step) : x.t.name;
 }
 
-function renderPeriodCard(ps) {
-  // “not today” hides the card until the day ends; a start can still be logged in Settings → Cycle
-  if (state.periodNotToday === today() && !ps.inPeriod) return '';
-  const startBtn = `<div class="actions"><button class="btn small" data-action="period-start">Started today</button>
-      <button class="link" data-action="period-not-today">not today</button></div>`;
-  if (!ps.known) {
-    return `<section class="cyclecard"><div class="g-head">🩸 Period</div>${startBtn}</section>`;
-  }
+/**
+ * “How are you feeling?”: period and illness in one card. Asked once a day until answered;
+ * “Fine” folds it to the cycle line. While on a period or ill it shows that, with a way to end it.
+ */
+function renderFeelingCard(ps, is) {
+  const rows = [];
   if (ps.inPeriod) {
-    return `<section class="cyclecard on"><div><div class="g-head">🩸 Period · day ${ps.dayOfCycle}</div>
+    rows.push(`<div class="feelrow period"><div><div class="g-head">🩸 Period · day ${ps.dayOfCycle}</div>
       <div class="sub">${ps.last.end ? `until ${shortDate(ps.last.end)}` : 'pads and washing are in the list below'}</div></div>
-      ${ps.endOpen ? '<button class="btn small" data-action="period-end">Ended</button>' : ''}</section>`;
+      ${ps.endOpen ? '<button class="btn small" data-action="period-end">Ended</button>' : ''}</div>`);
   }
-  const when = ps.daysToNext > 0 ? `≈ ${shortDate(ps.nextStart)}, in ${days(ps.daysToNext)}`
-    : ps.daysToNext === 0 ? 'expected today' : `was expected ${shortDate(ps.nextStart)}`;
-  return `<section class="cyclecard"><div><div class="g-head">Cycle day ${ps.dayOfCycle}</div><div class="sub">Next period ${when}</div></div>
-    ${ps.daysToNext <= 4 && ps.dayOfCycle >= Math.ceil(ps.avg * 2 / 3) ? startBtn : ''}</section>`;
+  if (is.ill) {
+    rows.push(`<div class="feelrow ill"><div><div class="g-head">🤒 Ill · day ${is.day}</div>
+      <div class="sub">Get well. Once you’re better, it’s time for a new toothbrush.</div></div>
+      ${is.endOpen ? '<button class="btn small" data-action="ill-end">Feeling better</button>' : ''}</div>`);
+  }
+  const periodBtn = (cls) => `<button class="${cls}" data-action="period-start">🩸 Period started</button>`;
+  const illBtn = (cls) => `<button class="${cls}" data-action="ill-start">🤒 I’m ill</button>`;
+  if (rows.length) {
+    const also = [!ps.inPeriod && periodBtn('link'), !is.ill && illBtn('link')].filter(Boolean);
+    return `<section class="feelcard on">${rows.join('')}${also.length ? `<div class="actions also">also: ${also.join(' ')}</div>` : ''}</section>`;
+  }
+  let cycle = '';
+  if (ps.known) {
+    const when = ps.daysToNext > 0 ? `≈ ${shortDate(ps.nextStart)}, in ${days(ps.daysToNext)}`
+      : ps.daysToNext === 0 ? 'expected today' : `was expected ${shortDate(ps.nextStart)}`;
+    cycle = `Cycle day ${ps.dayOfCycle} · next period ${when}`;
+  }
+  // answered “Fine” today: folded to the cycle line, with small links in case that changes
+  if (state.feelingFine === today()) {
+    return `<section class="feelcard quiet"><div class="sub">${cycle ? `${esc(cycle)} · ` : ''}${periodBtn('link')} ${illBtn('link')}</div></section>`;
+  }
+  return `<section class="feelcard"><div class="g-head">How are you feeling?</div>
+    ${cycle ? `<div class="sub">${esc(cycle)}</div>` : ''}
+    <div class="actions"><button class="btn small" data-action="feel-fine">🙂 Fine</button>${periodBtn('btn small')}${illBtn('btn small')}</div>
+  </section>`;
 }
 
 function renderScore(date) {
@@ -716,9 +754,9 @@ function renderEditor() {
   if (!isNew) {
     const date = today();
     const hist = state.events.filter((e) => e.taskId === t.id).sort((a, b) => b.ts - a.ts).slice(0, 15);
-    const typeName = { done: t.kind === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped' };
+    const typeName = { done: t.kind === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped', postpone: 'postponed' };
     const stepSel = t.kind === 'cycle' && t.steps.length > 1 ? (() => {
-      const info = cycleInfo(t, state.events, addDays(date, 1), state.settings);
+      const info = cycleInfo(t, state.events, addDays(date, 1), ctx());
       return field('Next step', `<select name="nextStep" data-action="set-next">${t.steps.map((s, i) => `<option value="${i}"${i === info.nextStepIndex ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`);
     })() : '';
     const paused = t.pausedUntil && t.pausedUntil >= date;
@@ -729,7 +767,7 @@ function renderEditor() {
       <div class="minirow">${paused
         ? `<span>Paused until ${shortDate(t.pausedUntil)}</span><button type="button" class="btn small" data-action="unpause">Resume</button>`
         : `<input type="date" name="pauseDate" value="${addDays(date, 7)}" min="${date}"><button type="button" class="btn small quiet" data-action="pause">Pause until</button>`}</div>
-      ${hist.length ? `<ul class="hist">${hist.map((e) => `<li>${shortDate(e.date)} · ${typeName[e.type] || e.type}<button type="button" class="icon" data-action="del-event" data-ev="${e.id}" aria-label="Delete">×</button></li>`).join('')}</ul>` : '<p class="sub">Nothing logged yet.</p>'}
+      ${hist.length ? `<ul class="hist">${hist.map((e) => `<li>${shortDate(e.date)} · ${typeName[e.type] || e.type}${e.until ? ` until ${shortDate(e.until)}` : ''}<button type="button" class="icon" data-action="del-event" data-ev="${e.id}" aria-label="Delete">×</button></li>`).join('')}</ul>` : '<p class="sub">Nothing logged yet.</p>'}
     </section>`;
   }
 
@@ -749,6 +787,7 @@ function renderEditor() {
     ${rulesHtml}
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
     ${t.kind === 'cycle' || t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
+    ${t.kind === 'cycle' ? `<label class="chip"><input type="checkbox" name="afterIllness"${t.afterIllness ? ' checked' : ''}> change after being ill</label>` : ''}
     ${t.kind === 'cycle' && t.id !== 'shower' ? `<label class="chip"><input type="checkbox" name="withShower"${t.withShower ? ' checked' : ''}> do it in the shower</label>` : ''}
     ${t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="autoUse"${t.autoUse === 'shower' ? ' checked' : ''}> +1 by itself after a shower</label>` : ''}
     <label class="chip"><input type="checkbox" name="during"${t.during === 'period' ? ' checked' : ''}> only during period</label>
@@ -797,6 +836,7 @@ function collectForm() {
     return p && t.productTypes.includes(p.type);
   });
   if (t.kind === 'cycle' && t.id !== 'shower') t.withShower = fd.get('withShower') === 'on';
+  if (t.kind === 'cycle') t.afterIllness = fd.get('afterIllness') === 'on';
   if (t.kind === 'uses') t.autoUse = fd.get('autoUse') === 'on' ? 'shower' : null;
   t.waterBefore = fd.get('waterBefore') === 'on';
   t.rinseAfter = fd.get('rinseAfter') === 'on';
@@ -843,6 +883,7 @@ function renderSettings() {
   const s = state.settings;
   const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${v}</option>`).join('');
   const periods = [...state.periods].sort((a, b) => (a.start < b.start ? 1 : -1));
+  const illnesses = [...state.illnesses].sort((a, b) => (a.start < b.start ? 1 : -1));
   const cat = view.settingsCat || 'info';
   // Every category stays in the page (one form, one Save); the tabs only show one at a time
   const part = (key, title, html) => `<section class="section" data-cat="${key}"${key === cat ? '' : ' hidden'}><h2>${title}</h2>${html}</section>`;
@@ -914,6 +955,16 @@ function renderSettings() {
       <label>end <input type="date" name="periodPastEnd" max="${today()}"></label>
     </div>
     <button type="button" class="btn small" data-action="period-add">Add period</button>`)}
+  ${part('cycle', 'Being ill', `
+    <p class="sub">Tap “I’m ill” on the Today screen, then “Feeling better”. Tasks marked “after being ill”
+      (the toothbrush) come up as soon as you’re better.</p>
+    ${illnesses.length ? `<ul class="hist">${illnesses.map((x) =>
+      `<li>${shortDate(x.start)} – ${x.end ? shortDate(x.end) : '…'}<button type="button" class="icon" data-action="ill-del" data-start="${x.start}" aria-label="Delete">×</button></li>`).join('')}</ul>` : ''}
+    <div class="minirow">
+      <label>start <input type="date" name="illPast" max="${today()}"></label>
+      <label>end <input type="date" name="illPastEnd" max="${today()}"></label>
+    </div>
+    <button type="button" class="btn small" data-action="ill-add">Add</button>`)}
   ${part('app', 'Reminders', renderReminders())}
   ${part('app', 'Data', `
     <p class="sub">Everything is stored only on this phone, in the browser. Save a backup now and then.</p>
@@ -943,6 +994,12 @@ function renderProducts() {
     ${groups || '<p class="sub">No products yet. Add what you use, then attach products to tasks in All tasks.</p>'}`;
 }
 
+/** The routine steps a product of this type goes to by default (only ones that still take that type). */
+function defaultUsedIn(type) {
+  const map = byId();
+  return [].concat(PRODUCT_TASK[type] || []).filter((id) => map[id] && accepts(map[id], type));
+}
+
 function renderProductEditor() {
   const p = view.product;
   const isNew = !state.products.some((x) => x.id === p.id);
@@ -954,7 +1011,7 @@ function renderProductEditor() {
       `<label class="chip"><input type="checkbox" name="skinTypes" value="${k}"${(p.skinTypes || []).includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>`)}
     ${field('Note', `<textarea name="note" rows="4" placeholder="active ingredients, where to buy, how to use">${esc(p.note || '')}</textarea>`)}
     ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.kind !== 'once' && accepts(t, p.type)).map((t) => {
-      const on = isNew ? (p.usedIn || []).includes(t.id) : (t.products || []).includes(p.id);
+      const on = (p.usedIn || []).includes(t.id);
       return `<label class="chip"><input type="checkbox" name="usedIn" value="${t.id}"${on ? ' checked' : ''}> ${esc(t.name)}${t.enabled === false ? ' (off)' : ''}</label>`;
     }).join('') || '<small>No task uses this type yet. Allow it in a task’s “Product types it uses”.</small>'}</div>`, 'A step that is off gets turned on when you attach a product to it.')}
     <div class="actions"><button class="btn primary" type="submit">Save</button>
@@ -1135,8 +1192,25 @@ function commitDraft() {
   save();
 }
 
+/**
+ * Tasks are done top to bottom: when a task whose details are open gets checked off, its details
+ * fold and the next task still to do down the screen opens its details (if it has any).
+ */
+function advanceNotes(id, el) {
+  if (!view.notes.has(id)) return;
+  view.notes.delete(id);
+  const rows = [...app.querySelectorAll('li.row[data-row]')];
+  const i = rows.indexOf(el.closest('li.row'));
+  const next = rows.slice(i + 1).find((r) => !r.classList.contains('done') && !r.classList.contains('muted'));
+  const t = next && byId()[next.dataset.row];
+  if (t && hasDetails(t) && !view.notes.has(t.id)) {
+    view.notes.add(t.id);
+    view.scrollTo = t.id;
+  }
+}
+
 const actions = {
-  toggle(id) {
+  toggle(id, el) {
     const date = today();
     const linked = state.tasks.filter((t) => t.kind === 'uses' && t.autoUse === id && t.enabled !== false);
     if (removeLastEvent(id, 'done', date)) {
@@ -1149,6 +1223,7 @@ const actions = {
     } else {
       addEvent(id, 'done', date);
       for (const t of linked) addEvent(t.id, 'use', date, { via: id });
+      advanceNotes(id, el);
     }
   },
   skip(id, el) {
@@ -1195,7 +1270,15 @@ const actions = {
     window.scrollTo(0, 0);
   },
   unskip(id) { removeLastEvent(id, 'skip', today()); },
-  use(id) { addEvent(id, 'use'); },
+  unpostpone(id) {
+    const d = today();
+    state.events = state.events.filter((e) => !(e.taskId === id && e.type === 'postpone' && e.date <= d && d < e.until));
+    save();
+  },
+  use(id, el) {
+    addEvent(id, 'use');
+    if (byId()[id]?.wear) advanceNotes(id, el); // the bra row is checked off this way
+  },
   unuse(id) { removeLastEvent(id, 'use', today()); },
   change(id) { addEvent(id, 'done'); },
   unchange(id) { removeLastEvent(id, 'done', today()); },
@@ -1249,8 +1332,29 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return 'noop';
   },
-  'period-not-today'() {
-    state.periodNotToday = today();
+  'feel-fine'() {
+    state.feelingFine = today();
+    save();
+  },
+  'ill-start'() {
+    const d = today();
+    if (!illnessStatus(state.illnesses, d).ill) state.illnesses.push({ start: d });
+    save();
+  },
+  'ill-end'() {
+    const cur = illnessStatus(state.illnesses, today()).current;
+    if (cur) { cur.end = today(); save(); }
+  },
+  'ill-add'() {
+    const d = document.querySelector('[name=illPast]').value;
+    let end = document.querySelector('[name=illPastEnd]').value;
+    if (!d || state.illnesses.some((x) => x.start === d)) return 'noop';
+    if (end && end < d) end = '';
+    state.illnesses.push(end ? { start: d, end } : { start: d });
+    save();
+  },
+  'ill-del'(_, el) {
+    state.illnesses = state.illnesses.filter((x) => x.start !== el.dataset.start);
     save();
   },
   'period-start'() {
@@ -1277,11 +1381,14 @@ const actions = {
     save();
   },
   'new-product'() {
-    view.product = { id: 'p-' + uid(), name: '', type: 'moisturizer', note: '', usedIn: ['cream'] };
+    view.product = { id: 'p-' + uid(), name: '', type: 'moisturizer', note: '' };
+    view.product.usedIn = defaultUsedIn('moisturizer');
     view.tab = 'product';
   },
   'edit-product'(id) {
     view.product = clone(state.products.find((p) => p.id === id));
+    // the editor works on a copy of the links; Save writes them back to the tasks
+    view.product.usedIn = state.tasks.filter((t) => (t.products || []).includes(id)).map((t) => t.id);
     view.tab = 'product';
   },
   'back-products'() { go('products'); return 'noop'; },
@@ -1322,6 +1429,75 @@ const actions = {
   },
 };
 
+// ── Long press on a due task: “Postpone for…” ──────────────────
+
+function openPostpone(id, maxDays) {
+  const t = byId()[id];
+  if (!t) return;
+  // up to 10 days every day is offered; for longer intervals, a sensible spread plus the maximum
+  const opts = maxDays <= 10
+    ? Array.from({ length: maxDays }, (_, i) => i + 1)
+    : [...new Set([1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60].filter((n) => n < maxDays).concat(maxDays))];
+  const box = document.createElement('div');
+  box.className = 'clock-overlay';
+  box.innerHTML = `<div class="clock-sheet postpone" role="dialog" aria-modal="true" aria-label="Postpone">
+    <div class="clock-title">Postpone for…</div>
+    <div class="postpone-task">${ico(t)}${esc(t.name)}</div>
+    <div class="postpone-opts">${opts.map((n) => `<button type="button" class="btn" data-days="${n}">${days(n)}</button>`).join('')}</div>
+    <p class="sub">No penalty: it’s off the list and the score until then. Up to ${days(maxDays)} for this task.</p>
+    <div class="actions clock-actions"><button type="button" class="btn quiet" data-k="cancel">Cancel</button></div>
+  </div>`;
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+  box.addEventListener('click', (e) => {
+    if (e.target === box) return close();
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.days) {
+      const d = today();
+      addEvent(id, 'postpone', d, { until: addDays(d, +b.dataset.days) });
+      view.notes.delete(id);
+      render();
+    }
+    close();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(box);
+  box.querySelector('[data-days]').focus();
+}
+
+const press = { timer: null, x: 0, y: 0, fired: false };
+app.addEventListener('pointerdown', (e) => {
+  const li = e.target.closest('li.row[data-hold]');
+  if (!li || e.button > 0) return;
+  press.fired = false;
+  press.x = e.clientX; press.y = e.clientY;
+  clearTimeout(press.timer);
+  press.timer = setTimeout(() => {
+    press.fired = true;
+    navigator.vibrate?.(15);
+    openPostpone(li.dataset.row, +li.dataset.hold);
+  }, 550);
+});
+const cancelPress = () => clearTimeout(press.timer);
+app.addEventListener('pointerup', cancelPress);
+// the click that follows a pointerup comes before any timer; if none comes, don't swallow a later tap
+document.addEventListener('pointerup', () => { if (press.fired) setTimeout(() => { press.fired = false; }, 300); }, true);
+app.addEventListener('pointercancel', cancelPress);
+app.addEventListener('pointermove', (e) => {
+  if (Math.abs(e.clientX - press.x) > 10 || Math.abs(e.clientY - press.y) > 10) cancelPress(); // scrolling
+});
+// no browser menu on a long press over a postponable task
+app.addEventListener('contextmenu', (e) => { if (e.target.closest('li.row[data-hold]')) e.preventDefault(); });
+
+// The tap that ends a long press shouldn't check the task off or close the sheet that just opened
+document.addEventListener('click', (e) => {
+  if (!press.fired) return;
+  press.fired = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
@@ -1329,6 +1505,11 @@ app.addEventListener('click', (e) => {
   if (!fn) return;
   e.preventDefault();
   if (fn(el.dataset.id, el) !== 'noop') render();
+  // bring the task whose details just opened into view
+  if (view.scrollTo) {
+    app.querySelector(`li.row[data-row="${CSS.escape(view.scrollTo)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    view.scrollTo = null;
+  }
 });
 
 // Remember which folded sections are open; 'toggle' doesn't bubble, so listen in the capture phase
@@ -1344,7 +1525,9 @@ app.addEventListener('change', (e) => {
     const fd = new FormData(el.form);
     const p = view.product;
     Object.assign(p, { name: fd.get('name') || '', type: el.value, note: fd.get('note') || '', skinTypes: fd.getAll('skinTypes') });
-    if (!state.products.some((x) => x.id === p.id)) p.usedIn = [].concat(PRODUCT_TASK[el.value] || []);
+    // Products follow their type: keep the ticked steps that take the new type, otherwise go to its usual step
+    const keep = fd.getAll('usedIn').filter((id) => { const t = byId()[id]; return t && accepts(t, el.value); });
+    p.usedIn = keep.length ? keep : defaultUsedIn(el.value);
     render();
     return;
   }

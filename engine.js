@@ -135,6 +135,25 @@ export function blockReason(task, date, tasksById, events, depth = 0, ctx = unde
   return null;
 }
 
+/**
+ * Postponed (long press on a due task → “Postpone for…”): an event { type: 'postpone', date, until }.
+ * From its date until the day before `until` the task is left out of the lists and the score,
+ * then it comes back as it was. Days before the postponement keep their history.
+ * Returns the date it comes back, or null.
+ */
+export function postponedUntil(events, taskId, date) {
+  let until = null;
+  for (const e of events) {
+    if (e.taskId === taskId && e.type === 'postpone' && e.date <= date && date < e.until && (!until || e.until > until)) until = e.until;
+  }
+  return until;
+}
+
+/** How many days a task may be postponed at most: the slack in its interval (max − min), at least 1. */
+export function postponeMax(info) {
+  return Math.max(1, (info.max ?? 1) - (info.min ?? 0));
+}
+
 /** Interval bounds for a step, taking the phased plan into account (phases count from settings.planStart). */
 export function stepBounds(task, stepIndex, date, settings) {
   const step = task.steps[stepIndex];
@@ -177,7 +196,11 @@ export function cycleInfo(task, events, date, settings) {
   }
   const { min, max, phase } = stepBounds(task, stepIndex, date, settings);
   const since = last ? diffDays(last, date) : null;
-  const status = last === null ? 'unknown' : classify(since, min, max);
+  let status = last === null ? 'unknown' : classify(since, min, max);
+  // “Change after being ill” (toothbrush): an illness that ended since the last time makes it due now
+  const ill = task.afterIllness ? lastIllnessEnd(settings?.illnesses, date) : null;
+  const afterIllness = Boolean(ill && (last === null || last < ill));
+  if (afterIllness && status !== 'overdue') status = 'due';
 
   return {
     stepIndex,
@@ -193,6 +216,7 @@ export function cycleInfo(task, events, date, settings) {
     overBy: status === 'overdue' ? since - max : 0,
     doneToday: today.length > 0,
     doneTodayStep: today.length ? task.steps[mod(offset + before.length + today.length - 1, n)] : null,
+    afterIllness,
   };
 }
 
@@ -252,6 +276,24 @@ export function periodStatus(periods, date, settings = {}) {
   };
 }
 
+// ── Illness ─────────────────────────────────────────────────────
+// illnesses: [{ start: 'YYYY-MM-DD', end?: 'YYYY-MM-DD' }]; no end = still ill
+
+/** Whether the user is ill on this date, and since when. */
+export function illnessStatus(illnesses, date) {
+  // the end date is the day you felt better: from then on it's over (and the toothbrush is due)
+  const cur = (illnesses || []).filter((x) => x.start <= date && (!x.end || x.end > date))
+    .sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+  return cur ? { ill: true, current: cur, day: diffDays(cur.start, date) + 1, endOpen: !cur.end } : { ill: false };
+}
+
+/** The end date of the latest illness that is over by this date (end ≤ date), or null. */
+export function lastIllnessEnd(illnesses, date) {
+  let best = null;
+  for (const x of illnesses || []) if (x.end && x.end <= date && (!best || x.end > best)) best = x.end;
+  return best;
+}
+
 export function onceInfo(task, events) {
   return { done: eventsOf(events, task.id).some((e) => e.type === 'done') };
 }
@@ -283,6 +325,7 @@ export function dayRequired(tasks, events, date, settings, { today = false, nowM
     } else if (t.kind === 'cycle') {
       if (!isLive(t, date, settings)) continue;
       const info = cycleInfo(t, events, date, settings);
+      if (!info.doneToday && postponedUntil(events, t.id, date)) continue; // postponed: no penalty
       if (info.status === 'due' || info.status === 'overdue' || (today && info.status === 'unknown')) {
         items.push({ t, done: info.doneToday, info });
       }

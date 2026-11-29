@@ -101,13 +101,14 @@ export const KINDS = {
 };
 
 // productTypes: which product types a task can use ([] = no products, e.g. clothes).
+// Names say what you do (Moisturizing); the attached products are shown under the name.
 export const DEFAULT_TASKS = [
   // ── Evening routine ───────────────────────────────────────────
   {
     id: 'wash',
     icon: '🫧',
     productTypes: ['cleanser'],
-    name: 'Cleanse face',
+    name: 'Cleansing',
     group: 'evening',
     kind: 'daily',
     order: 10,
@@ -119,7 +120,7 @@ export const DEFAULT_TASKS = [
     id: 'mask',
     icon: '🎭',
     productTypes: ['exfoliant'],
-    name: 'Exfoliating mask',
+    name: 'Exfoliation',
     group: 'evening',
     kind: 'weekly',
     days: [0],
@@ -134,7 +135,7 @@ export const DEFAULT_TASKS = [
     id: 'tonic',
     icon: '💦',
     productTypes: ['toner'],
-    name: 'Toner',
+    name: 'Toning',
     group: 'evening',
     kind: 'daily',
     order: 30,
@@ -146,7 +147,7 @@ export const DEFAULT_TASKS = [
     id: 'cream',
     icon: '💧',
     productTypes: ['moisturizer', 'eye'],
-    name: 'Moisturizer',
+    name: 'Moisturizing',
     group: 'evening',
     kind: 'daily',
     order: 40,
@@ -155,7 +156,7 @@ export const DEFAULT_TASKS = [
     id: 'retinol',
     icon: '🧪',
     productTypes: ['retinoid', 'serum'],
-    name: 'Retinoid',
+    name: 'Retinoid treatment',
     group: 'evening',
     kind: 'weekly',
     days: [2, 5],
@@ -191,7 +192,7 @@ export const DEFAULT_TASKS = [
     id: 'spf',
     icon: '🕶️',
     productTypes: ['spf'],
-    name: 'SPF',
+    name: 'Sun protection',
     group: 'morning',
     kind: 'daily',
     optional: true,
@@ -253,8 +254,9 @@ export const DEFAULT_TASKS = [
     group: 'health',
     kind: 'cycle',
     showStep: true,
+    afterIllness: true, // due again once you mark you're better
     steps: [{ label: 'Change', min: 60, max: 90 }],
-    note: 'Every 2–3 months, or sooner if the bristles splay out or after being ill.',
+    note: 'Every 2–3 months, sooner if the bristles splay out, and after being ill: it comes up by itself once you tap “Feeling better”.',
   },
 
   // ── Bed ──────────────────────────────────────────────────────

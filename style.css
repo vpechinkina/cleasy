@@ -173,14 +173,26 @@ details.section[open] > summary h2::after { content: " ▴"; }
 .g-viol { margin: 6px 0 0; padding-left: 18px; color: var(--danger); font-size: .85rem; }
 @media (max-width: 380px) { .score { flex-direction: column; text-align: center; } .g-parts { justify-content: center; } .g-viol { text-align: left; } }
 
-/* Cycle card */
-.cyclecard {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+/* How are you feeling: period and illness */
+.feelcard {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 12px 16px; margin: -6px 0 18px;
 }
-.cyclecard.on { border-color: var(--period); background: var(--period-soft); }
-.cyclecard.on .g-head { color: var(--period); }
+.feelcard > .actions { margin-top: 10px; flex-wrap: wrap; }
+.feelcard.quiet { padding: 8px 16px; }
+.feelcard.quiet .sub, .feelcard .also { font-size: .85rem; color: var(--muted); }
+.feelcard .also { margin-top: 8px; gap: 10px; align-items: baseline; }
+.feelrow .btn { flex: none; white-space: nowrap; }
+.feelrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.feelrow + .feelrow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.feelrow.period .g-head { color: var(--period); }
+.feelrow.ill .g-head { color: var(--hot); }
+.feelcard.on:has(.feelrow.period):not(:has(.feelrow.ill)) { border-color: var(--period); background: var(--period-soft); }
+.feelcard.on:has(.feelrow.ill):not(:has(.feelrow.period)) { border-color: var(--hot); background: var(--hot-soft); }
+
+/* Products of a task, under its general name */
+.row .prods { font-size: .88rem; color: var(--accent); margin-top: 1px; }
+.row.done .prods, .row.muted .prods { color: var(--muted); }
 
 /* Checkbox chips inside fields keep their natural size */
 .chip input[type=checkbox] { width: auto; padding: 0; margin: 0; flex: none; }
@@ -264,7 +276,6 @@ details.field[open] { gap: 8px; }
 .guide-body th { color: var(--muted); font-weight: 600; font-size: .85rem; border-top: 0; }
 .guide-body td:last-child, .guide-body th:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .seg { flex-wrap: wrap; }
-.cyclecard .actions { margin-top: 0; justify-content: flex-end; }
 
 /* Settings categories */
 .subtabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 16px; padding: 0 16px 4px; scrollbar-width: none; }
@@ -276,3 +287,10 @@ details.field[open] { gap: 8px; }
 
 /* Switched-off tasks in All tasks */
 .link-row.muted { opacity: .5; }
+
+/* Long press on a due task → Postpone for… */
+li.row[data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.postpone-task { font-weight: 600; margin-top: 4px; }
+.postpone-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 14px 0 6px; }
+.postpone-opts .btn { justify-content: center; }
+.clock-sheet.postpone .sub { margin: 6px 0 0; }

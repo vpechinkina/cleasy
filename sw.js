@@ -2,7 +2,7 @@
 // Bump VERSION whenever app files change.
 import { careScore, todayStr } from './engine.js';
 
-const VERSION = 'cleasy-v18';
+const VERSION = 'cleasy-v20';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './engine.js', './defaults.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
@@ -48,7 +48,7 @@ async function dailySummary() {
   const state = await res.json();
   if (state.day?.ended) return; // day closed: she's asleep, no reminders
   const date = state.day?.current || todayStr(new Date(), state.settings?.dayStart);
-  const sc = careScore(state.tasks, state.events, date, { ...state.settings, periods: state.periods || [] }, Date.now());
+  const sc = careScore(state.tasks, state.events, date, { ...state.settings, periods: state.periods || [], illnesses: state.illnesses || [] }, Date.now());
   const left = sc.todayItems.filter((x) => !x.done);
   if (!left.length) return; // all done: don't bother
   const names = left.slice(0, 3).map((x) => x.t.name).join(', ');

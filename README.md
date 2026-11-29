@@ -41,6 +41,9 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Laundry guide in All tasks: how many wears jeans, sweaters, hoodies and different fabrics take.
   Anything can still be counted with an "After N–M uses" task.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
+- Long press on a task in Due → "Postpone for…": from 1 day up to the slack in its interval (max − min,
+  e.g. bedding every 7–14 days → up to 7). No penalty: it's off the lists and the score until then and
+  waits in "Coming up" with "bring back". The days before the postponement keep their history.
 - Profile: age, skin type (for combination skin: a type per zone — forehead, nose, chin, cheeks,
   under the eyes), allergies, notes,
   how often you wear a bra.
@@ -53,7 +56,14 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - SPF can be skipped with a reason ("not sunny", "staying in"); the first "staying in" shows a one-time
   note about UVA through windows.
 - "How to apply" per task: wet with water first, how many minutes to leave on, rinse off.
-- A note on every task, plus product notes, behind the ⓘ button.
+- A note on every task, plus product notes, behind the ⓘ button. Tasks are done top to bottom: checking
+  off a task whose details are open folds them and opens the details of the next task still to do.
+- Steps that use products have general names (Cleansing, Toning, Moisturizing, Sun protection, …);
+  the attached products are shown in a line under the name. Changing a product's type moves it to the
+  steps that take the new type.
+- "How are you feeling?" on the Today screen, once a day: Fine (folds the card to the cycle line),
+  Period started, or I'm ill. Being ill lasts until "Feeling better"; tasks marked "change after being
+  ill" (the toothbrush, by default) then come up as due. Past illnesses can be added in Settings → Health.
 - Cycle: log period start and end (also past periods with dates in Settings), cycle day,
   next period predicted from the real average or the approximate length you set.
   "Only during period" tasks: pad change every 4–6 hours (time-based), intimate wash.
@@ -61,9 +71,7 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
   the shower when they're due; checking off a shower adds +1 to the bath towel by itself.
 - Hair removal per area: legs, underarms, bikini area, arms, face (all off by default: turn on the ones
   you do and set your own interval).
-- Settings are split into Info, Clothes, Timings, Cycle, Look and App. The period card asks
-  "Started today" only in the last 4 days before the expected date (and past ⅔ of the cycle);
-  "not today" hides it until the day ends.
+- Settings are split into Info, Clothes, Timings, Health (cycle and illness), Look and App.
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.
   The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
