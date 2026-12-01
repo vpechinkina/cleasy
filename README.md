@@ -1,6 +1,9 @@
-# Cleasy
+# Afterglow
 
-A personal skincare and hygiene tracker that answers one question: **what do I need to do today?**
+_Formerly Cleasy: data saved under the old name is picked up automatically, and old backups load as before._
+
+A personal tracker for routines and habits in any area of life (it started with hygiene and skincare)
+that answers one question: **what do I need to do today?**
 It runs in the browser, installs on Android as an app (PWA) and works offline.
 All data stays on the phone; there is no server. The repository holds only generic defaults:
 personal setup (profile, products, intervals) lives in the app and in backup files.
@@ -20,6 +23,19 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 
 ## Features
 
+- Areas of life: tasks belong to an area (Hygiene comes with the app; add Health, Home or anything else
+  in Settings → Areas, with an emoji, and reorder or delete them; a deleted area's tasks move to the one above).
+  Inside an area a task can have a group (Face, Teeth, Hair, …) that sorts All tasks. A task's area and group
+  are set in its editor. Today shows all areas or one, picked with the chips above the lists.
+- Every task has a time of day (morning, midday, evening or any time) and a repeat: every day, on weekdays,
+  every N–M days, after N–M uses, every N–M hours, or once.
+- Ready-made areas in Settings → Areas: Health (supplements and pills by time of day, check-ups, contact lenses,
+  first-aid kit), Home (plants, kitchen sponge, fridge, kettle, water filter, cleaning, washing machine, smoke alarm)
+  and Pets (feeding, water, litter, flea and worm treatment, vet). Tick the tasks you want; interval tasks count
+  from the day they're added, so a dentist visit every 6 months isn't due right away.
+- The phone's back button: closes a dialog, leaves a task or product editor, and on the main tabs
+  gives a light buzz and “Tap back again to exit”; a second tap within 2 seconds closes the app.
+- Daily and weekly tasks can say when to take them relative to food: on an empty stomach, before, with or after food.
 - Parts of the day: morning, midday and evening routines. The current part is shown first; an earlier
   part stays open while something is left; later parts are folded until their time comes, so the evening
   routine doesn't show up in the morning. The start times are set in Settings on a 12-hour clock dial
@@ -74,7 +90,7 @@ So 70 means "usually on track, today not started", 100 means "all done", up to 1
 - Settings are split into Info, Clothes, Timings, Health (cycle and illness), Look and App.
 - Reminders (skeleton): a once-a-day "score and what's left" notification via Periodic Background Sync.
   Works only in the installed Android app; the phone picks the time.
-  The service worker reads a copy of the data from Cache Storage (`cleasy-data/__state.json`).
+  The service worker reads a copy of the data from Cache Storage (`afterglow-data/__state.json`).
 - The day is closed by hand: "End day" shows a summary screen (score, what's done, go to sleep), and the
   next day starts only on "Start new day" — never by the clock. If the calendar has moved on, the app
   offers a new day after the "new day after" time (default 04:00) but doesn't switch on its own.
@@ -90,12 +106,13 @@ Ideas for later are in [BACKLOG.md](BACKLOG.md).
 
 ```
 npm start        # http://localhost:8080
-npm test         # scheduling and score logic tests
+npm test         # scheduling, score and data migration tests
 ```
 
 Layout:
 
 - `engine.js`: scheduling and score logic, no DOM (tested with `node --test`);
-- `defaults.js`: starting settings and tasks;
+- `migrate.js`: brings saved data and backups from older versions up to date, no DOM (tested);
+- `defaults.js`: starting settings, areas and tasks;
 - `app.js`: the UI;
 - `sw.js`: offline cache and daily reminder (bump `VERSION` when app files change).

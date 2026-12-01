@@ -143,9 +143,9 @@ test('bath towel: use count resets on change', () => {
 const S = { ...SETTINGS, startedAt: '2026-11-28' };
 // Minimal set: daily face wash + bedding every 7–14 days + retinol Tue/Fri
 const mini = [
-  { id: 'wash', name: 'Wash', kind: 'daily', group: 'evening' },
-  { id: 'bedding', name: 'Bedding', kind: 'cycle', earlyBonus: true, lastDate: '2026-11-28', steps: [{ label: 'Change', min: 7, max: 14 }] },
-  { id: 'retinol', name: 'Retinol', kind: 'weekly', days: [2, 5], group: 'evening' },
+  { id: 'wash', name: 'Wash', repeat: 'daily', timeOfDay: 'evening' },
+  { id: 'bedding', name: 'Bedding', repeat: 'cycle', earlyBonus: true, lastDate: '2026-11-28', steps: [{ label: 'Change', min: 7, max: 14 }] },
+  { id: 'retinol', name: 'Retinol', repeat: 'weekly', days: [2, 5], timeOfDay: 'evening' },
 ];
 const washDays = (from, n) => Array.from({ length: n }, (_, i) => ev('wash', addDays(from, i)));
 
@@ -259,7 +259,7 @@ test('dayPart: without midday, morning lasts until evening', () => {
 });
 
 test('midday turned off: its tasks are not required', () => {
-  const lunch = { id: 'lunch-teeth', name: 'Brush teeth', group: 'midday', kind: 'daily' };
+  const lunch = { id: 'lunch-teeth', name: 'Brush teeth', timeOfDay: 'midday', repeat: 'daily' };
   const on = dayRequired([lunch], [], '2026-12-01', { ...SETTINGS, middayOn: true });
   const off = dayRequired([lunch], [], '2026-12-01', { ...SETTINGS, middayOn: false });
   assert.equal(on.length, 1);

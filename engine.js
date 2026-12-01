@@ -83,7 +83,7 @@ export function hasStarted(task, date) {
 function isLive(task, date, ctx) {
   if (task.enabled === false || isPaused(task, date) || !hasStarted(task, date)) return false;
   // midday turned off in Settings: its routine is off as a whole
-  if (task.group === 'midday' && ctx?.middayOn === false) return false;
+  if (task.timeOfDay === 'midday' && ctx?.middayOn === false) return false;
   if (task.during === 'period' && !periodStatus(ctx?.periods, date, ctx).inPeriod) return false;
   return true;
 }
@@ -99,8 +99,8 @@ export function hasEvent(events, taskId, date, type = 'done') {
 /** Whether a daily/weekly task is on the schedule for this date (rules not applied). */
 export function isScheduled(task, date, ctx) {
   if (!isLive(task, date, ctx)) return false;
-  if (task.kind === 'daily') return true;
-  if (task.kind === 'weekly') return (task.days || []).includes(weekday(date));
+  if (task.repeat === 'daily') return true;
+  if (task.repeat === 'weekly') return (task.days || []).includes(weekday(date));
   return false;
 }
 
@@ -312,24 +312,24 @@ export function dayRequired(tasks, events, date, settings, { today = false, nowM
   const items = [];
   for (const t of tasks) {
     if (t.enabled === false) continue;
-    if (t.kind === 'daily' || t.kind === 'weekly') {
+    if (t.repeat === 'daily' || t.repeat === 'weekly') {
       if (t.optional || !isScheduled(t, date, settings)) continue;
       const done = hasEvent(events, t.id, date);
       if (!done && (hasEvent(events, t.id, date, 'skip') || blockReason(t, date, map, events, 0, settings))) continue;
       items.push({ t, done });
-    } else if (t.kind === 'hours') {
+    } else if (t.repeat === 'hours') {
       if (!today || nowMs === null || !isLive(t, date, settings)) continue;
       const info = hoursInfo(t, events, nowMs);
       if (info.status === 'overdue' || info.status === 'unknown') items.push({ t, done: false, info });
       else if (hasEvent(events, t.id, date)) items.push({ t, done: true, info });
-    } else if (t.kind === 'cycle') {
+    } else if (t.repeat === 'cycle') {
       if (!isLive(t, date, settings)) continue;
       const info = cycleInfo(t, events, date, settings);
       if (!info.doneToday && postponedUntil(events, t.id, date)) continue; // postponed: no penalty
       if (info.status === 'due' || info.status === 'overdue' || (today && info.status === 'unknown')) {
         items.push({ t, done: info.doneToday, info });
       }
-    } else if (t.kind === 'uses') {
+    } else if (t.repeat === 'uses') {
       if (!isLive(t, date, settings)) continue;
       const before = events.filter((e) => e.taskId !== t.id || e.date < date || (e.date === date && e.type !== 'done'));
       const info = usesInfo(t, before);
@@ -350,20 +350,20 @@ export function judgeEvents(tasks, events, from, to, settings) {
     if (e.type !== 'done' || e.date < from || e.date > to) continue;
     const t = map[e.taskId];
     if (!t) continue;
-    if (t.kind === 'daily' || t.kind === 'weekly') {
+    if (t.repeat === 'daily' || t.repeat === 'weekly') {
       const reason = !isScheduled(t, e.date, settings)
         ? (isPaused(t, e.date) ? 'paused' : 'off schedule')
         : blockReason(t, e.date, map, events, 0, settings);
       if (reason) violations.push({ t, date: e.date, reason });
     } else if (!t.earlyBonus) {
       continue;
-    } else if (t.kind === 'cycle') {
+    } else if (t.repeat === 'cycle') {
       const key = t.id + e.date;
       if (seen.has(key)) continue;
       seen.add(key);
       const info = cycleInfo(t, events, e.date, settings);
       if (info.status === 'early' || info.status === 'window') ahead.push({ t, date: e.date, days: info.max - info.since });
-    } else if (t.kind === 'uses') {
+    } else if (t.repeat === 'uses') {
       const info = usesInfo(t, events.filter((x) => x.ts < e.ts));
       if (info.status === 'early' || info.status === 'window') ahead.push({ t, date: e.date, days: t.max - info.count });
     }

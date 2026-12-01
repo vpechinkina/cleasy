@@ -76,22 +76,24 @@ export const PRODUCT_TASK = {
   bodywash: 'shower',
 };
 
-export const GROUPS = {
+/** When a daily or weekly task is done. Other tasks (every N–M days, counters) come up when they're due. */
+export const TIMES_OF_DAY = {
   morning: 'Morning',
   midday: 'Midday',
   evening: 'Evening',
-  daily: 'Every day',
-  hair: 'Hair',
-  bed: 'Bed',
-  towels: 'Towels',
-  clothes: 'Clothes',
-  body: 'Body',
-  period: 'Period',
-  health: 'Health',
-  other: 'Other',
+  anytime: 'Any time',
 };
 
-export const KINDS = {
+/**
+ * Areas of life the tasks belong to. The user adds, renames, reorders and deletes them in Settings.
+ * Inside an area, a task's optional `group` (free text: Face, Teeth, Hair, …) groups it in All tasks.
+ */
+export const DEFAULT_AREAS = [
+  { id: 'hygiene', name: 'Hygiene', icon: '🧼' },
+  { id: 'other', name: 'Other', icon: '📌' },
+];
+
+export const REPEATS = {
   daily: 'Every day',
   weekly: 'On weekdays',
   cycle: 'Every N–M days',
@@ -109,8 +111,8 @@ export const DEFAULT_TASKS = [
     icon: '🫧',
     productTypes: ['cleanser'],
     name: 'Cleansing',
-    group: 'evening',
-    kind: 'daily',
+    area: 'hygiene', group: 'Face', timeOfDay: 'evening',
+    repeat: 'daily',
     order: 10,
     waterBefore: true,
     rinseAfter: true,
@@ -121,8 +123,8 @@ export const DEFAULT_TASKS = [
     icon: '🎭',
     productTypes: ['exfoliant'],
     name: 'Exfoliation',
-    group: 'evening',
-    kind: 'weekly',
+    area: 'hygiene', group: 'Face', timeOfDay: 'evening',
+    repeat: 'weekly',
     days: [0],
     order: 20,
     enabled: false,
@@ -136,8 +138,8 @@ export const DEFAULT_TASKS = [
     icon: '💦',
     productTypes: ['toner'],
     name: 'Toning',
-    group: 'evening',
-    kind: 'daily',
+    area: 'hygiene', group: 'Face', timeOfDay: 'evening',
+    repeat: 'daily',
     order: 30,
     enabled: false,
     rules: { notSameDay: ['retinol', 'mask'] },
@@ -148,8 +150,8 @@ export const DEFAULT_TASKS = [
     icon: '💧',
     productTypes: ['moisturizer', 'eye'],
     name: 'Moisturizing',
-    group: 'evening',
-    kind: 'daily',
+    area: 'hygiene', group: 'Face', timeOfDay: 'evening',
+    repeat: 'daily',
     order: 40,
   },
   {
@@ -157,8 +159,8 @@ export const DEFAULT_TASKS = [
     icon: '🧪',
     productTypes: ['retinoid', 'serum'],
     name: 'Retinoid treatment',
-    group: 'evening',
-    kind: 'weekly',
+    area: 'hygiene', group: 'Face', timeOfDay: 'evening',
+    repeat: 'weekly',
     days: [2, 5],
     order: 50,
     enabled: false,
@@ -171,8 +173,8 @@ export const DEFAULT_TASKS = [
     icon: '🦷',
     productTypes: ['toothpaste'],
     name: 'Brush teeth',
-    group: 'evening',
-    kind: 'daily',
+    area: 'hygiene', group: 'Teeth', timeOfDay: 'evening',
+    repeat: 'daily',
     order: 5,
     note: 'Two minutes. Another brushing (e.g. after lunch) can be its own task in Midday.',
   },
@@ -183,8 +185,8 @@ export const DEFAULT_TASKS = [
     icon: '🦷',
     productTypes: ['toothpaste'],
     name: 'Brush teeth',
-    group: 'morning',
-    kind: 'daily',
+    area: 'hygiene', group: 'Teeth', timeOfDay: 'morning',
+    repeat: 'daily',
     order: 5,
     note: 'Two minutes.',
   },
@@ -193,8 +195,8 @@ export const DEFAULT_TASKS = [
     icon: '🕶️',
     productTypes: ['spf'],
     name: 'Sun protection',
-    group: 'morning',
-    kind: 'daily',
+    area: 'hygiene', group: 'Face', timeOfDay: 'morning',
+    repeat: 'daily',
     optional: true,
     skipReasons: [
       { id: 'cloudy', label: 'not sunny' },
@@ -209,8 +211,8 @@ export const DEFAULT_TASKS = [
   },
 
   // ── Every day ────────────────────────────────────────────────
-  { id: 'underwear', icon: '🩲', name: 'Change underwear', group: 'daily', kind: 'daily', productTypes: [] },
-  { id: 'socks', icon: '🧦', name: 'Change socks', group: 'daily', kind: 'daily', productTypes: [] },
+  { id: 'underwear', icon: '🩲', name: 'Change underwear', area: 'hygiene', group: 'Clothes', timeOfDay: 'anytime', repeat: 'daily', productTypes: [] },
+  { id: 'socks', icon: '🧦', name: 'Change socks', area: 'hygiene', group: 'Clothes', timeOfDay: 'anytime', repeat: 'daily', productTypes: [] },
 
   // ── Hair ─────────────────────────────────────────────────────
   {
@@ -218,8 +220,8 @@ export const DEFAULT_TASKS = [
     icon: '👩',
     productTypes: ['shampoo', 'dandruff', 'conditioner'],
     name: 'Hair wash',
-    group: 'hair',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Hair', timeOfDay: 'anytime',
+    repeat: 'cycle',
     steps: [{ label: 'Wash', min: 2, max: 3 }],
     withShower: true,
     note: 'Add a second step to alternate shampoos, e.g. regular → anti-dandruff + conditioner.',
@@ -229,8 +231,8 @@ export const DEFAULT_TASKS = [
     icon: '🪮',
     productTypes: [],
     name: 'Wash hairbrush and combs',
-    group: 'hair',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Hair', timeOfDay: 'anytime',
+    repeat: 'cycle',
     steps: [{ label: 'Wash', min: 7, max: 14 }],
     note: 'Pull out the hair, then wash in warm water with a little shampoo, rinse and let dry bristles down.',
   },
@@ -239,8 +241,8 @@ export const DEFAULT_TASKS = [
     icon: '💇',
     productTypes: [],
     name: 'Haircut',
-    group: 'hair',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Hair', timeOfDay: 'anytime',
+    repeat: 'cycle',
     steps: [{ label: 'Haircut', min: 42, max: 84 }],
     note: 'Trimming the ends every 6–12 weeks keeps split ends away; set your own interval.',
   },
@@ -251,8 +253,8 @@ export const DEFAULT_TASKS = [
     icon: '🪥',
     productTypes: [],
     name: 'Toothbrush',
-    group: 'health',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Teeth', timeOfDay: 'anytime',
+    repeat: 'cycle',
     showStep: true,
     afterIllness: true, // due again once you mark you're better
     steps: [{ label: 'Change', min: 60, max: 90 }],
@@ -265,8 +267,8 @@ export const DEFAULT_TASKS = [
     icon: '☁️',
     productTypes: [],
     name: 'Pillowcase',
-    group: 'bed',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Bed', timeOfDay: 'anytime',
+    repeat: 'cycle',
     earlyBonus: true,
     steps: [
       { label: 'Flip', min: 3, max: 4 },
@@ -279,8 +281,8 @@ export const DEFAULT_TASKS = [
     icon: '🛏️',
     productTypes: [],
     name: 'Sheet and duvet cover',
-    group: 'bed',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Bed', timeOfDay: 'anytime',
+    repeat: 'cycle',
     earlyBonus: true,
     steps: [{ label: 'Change', min: 7, max: 14 }],
     note: 'Every 1–2 weeks.',
@@ -293,8 +295,8 @@ export const DEFAULT_TASKS = [
     order: 10,
     productTypes: [],
     name: 'Face towel',
-    group: 'towels',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Towels', timeOfDay: 'anytime',
+    repeat: 'cycle',
     earlyBonus: true,
     steps: [{ label: 'Change', min: 2, max: 3 }],
   },
@@ -304,8 +306,8 @@ export const DEFAULT_TASKS = [
     order: 20,
     productTypes: [],
     name: 'Hand towel',
-    group: 'towels',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Towels', timeOfDay: 'anytime',
+    repeat: 'cycle',
     earlyBonus: true,
     steps: [{ label: 'Change', min: 2, max: 4 }],
     note: 'Hands get dried on it many times a day, so it gets damp and dirty quickly.',
@@ -316,8 +318,8 @@ export const DEFAULT_TASKS = [
     order: 30,
     productTypes: [],
     name: 'Bath towel',
-    group: 'towels',
-    kind: 'uses',
+    area: 'hygiene', group: 'Towels', timeOfDay: 'anytime',
+    repeat: 'uses',
     earlyBonus: true,
     min: 3,
     max: 4,
@@ -333,8 +335,8 @@ export const DEFAULT_TASKS = [
     order: 20,
     productTypes: [],
     name: 'Sleep T-shirt',
-    group: 'clothes',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Clothes', timeOfDay: 'anytime',
+    repeat: 'cycle',
     showStep: true,
     steps: [{ label: 'Put in the laundry', min: 3, max: 4 }],
     note: 'Put the worn one in the laundry and take a clean one.',
@@ -345,8 +347,8 @@ export const DEFAULT_TASKS = [
     order: 10,
     productTypes: [],
     name: 'Day T-shirt',
-    group: 'clothes',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Clothes', timeOfDay: 'anytime',
+    repeat: 'cycle',
     showStep: true,
     steps: [{ label: 'Put in the laundry', min: 1, max: 2 }],
     note: 'Put the worn one in the laundry and take a clean one. A phased plan can tighten the interval week by week.',
@@ -357,8 +359,8 @@ export const DEFAULT_TASKS = [
     order: 30,
     productTypes: [],
     name: 'Bra',
-    group: 'clothes',
-    kind: 'uses',
+    area: 'hygiene', group: 'Clothes', timeOfDay: 'anytime',
+    repeat: 'uses',
     wear: true, // listed in the daily routine: checked off on days it's worn
     min: 2,
     max: 3,
@@ -372,8 +374,8 @@ export const DEFAULT_TASKS = [
     icon: '🩸',
     productTypes: [],
     name: 'Change pad',
-    group: 'period',
-    kind: 'hours',
+    area: 'hygiene', group: 'Period', timeOfDay: 'anytime',
+    repeat: 'hours',
     minH: 4,
     maxH: 6,
     during: 'period',
@@ -384,8 +386,8 @@ export const DEFAULT_TASKS = [
     icon: '🌸',
     productTypes: ['body', 'other'],
     name: 'Intimate wash',
-    group: 'period',
-    kind: 'daily',
+    area: 'hygiene', group: 'Period', timeOfDay: 'anytime',
+    repeat: 'daily',
     during: 'period',
     note: 'Warm water, front to back. An intimate wash product is optional and external only.',
   },
@@ -396,8 +398,8 @@ export const DEFAULT_TASKS = [
     icon: '🚿',
     productTypes: ['bodywash', 'body'],
     name: 'Shower',
-    group: 'body',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Body', timeOfDay: 'anytime',
+    repeat: 'cycle',
     steps: [{ label: 'Shower', min: 1, max: 2 }],
     note: 'Tasks marked “do it in the shower” (hair wash, hair removal) are listed with it when they’re due, so they can be done together.',
   },
@@ -413,10 +415,83 @@ export const DEFAULT_TASKS = [
     icon,
     productTypes: ['body', 'other'],
     name: `Hair removal: ${area}`,
-    group: 'body',
-    kind: 'cycle',
+    area: 'hygiene', group: 'Body', timeOfDay: 'anytime',
+    repeat: 'cycle',
     order: 50 + i,
     enabled: false,
     steps: [{ label: 'Do it', min, max }],
   })),
+];
+
+/** When to take something relative to a meal (supplements, pills); shown under the task's name. */
+export const FOOD = {
+  empty: 'on an empty stomach',
+  before: 'before food',
+  with: 'with food',
+  after: 'after food',
+};
+
+// ── Ready-made areas ─────────────────────────────────────────────
+// Offered in Settings → Areas; nothing here is added on its own. The user ticks the tasks they want
+// (pick: ticked to start with), and they're added to the area of that id, which is created if needed.
+// Adding a set again only adds the tasks that aren't there yet.
+const cycle = (id, icon, name, group, min, max, extra = {}) => ({
+  id, icon, name, group, repeat: 'cycle', timeOfDay: 'anytime', productTypes: [],
+  steps: [{ label: 'Do it', min, max }], ...extra,
+});
+const daily = (id, icon, name, group, timeOfDay, extra = {}) => ({
+  id, icon, name, group, repeat: 'daily', timeOfDay, productTypes: [], ...extra,
+});
+
+export const AREA_SETS = [
+  {
+    area: { id: 'health', name: 'Health', icon: '💊' },
+    tasks: [
+      daily('health-pills-am', '💊', 'Morning supplements', 'Supplements', 'morning', { food: 'with', pick: true,
+        note: 'Write what you take here. Fat-soluble vitamins (D, A, E, K) and omega-3 go with a meal that has some fat.' }),
+      daily('health-pills-pm', '💊', 'Evening supplements', 'Supplements', 'evening', { food: 'after',
+        note: 'Write what you take here. Magnesium is often taken in the evening.' }),
+      daily('health-empty', '💧', 'Pill on an empty stomach', 'Medication', 'morning', { food: 'empty',
+        note: 'For medication taken before breakfast (e.g. thyroid hormone): usually 30–60 minutes before food and coffee. Follow your doctor’s instructions.' }),
+      cycle('health-dentist', '🦷', 'Dentist check-up and cleaning', 'Check-ups', 150, 180, { pick: true }),
+      cycle('health-checkup', '🩺', 'Check-up and blood tests', 'Check-ups', 330, 365, { pick: true }),
+      cycle('health-eyes', '👁️', 'Eye test', 'Check-ups', 365, 730),
+      cycle('health-lenses', '👁️', 'Contact lenses', 'Eyes', 14, 14, {
+        note: 'Set the interval your lenses are made for: daily, two-weekly or monthly.' }),
+      cycle('health-lens-case', '🧴', 'Lens case', 'Eyes', 90, 90),
+      cycle('health-firstaid', '🩹', 'First-aid kit: check expiry dates', 'At home', 180, 365),
+    ],
+  },
+  {
+    area: { id: 'home', name: 'Home', icon: '🏠' },
+    tasks: [
+      cycle('home-plants', '🪴', 'Water the plants', 'Plants', 3, 5, { pick: true }),
+      cycle('home-sponge', '🧽', 'Kitchen sponge', 'Kitchen', 7, 14, { pick: true,
+        steps: [{ label: 'Change', min: 7, max: 14 }] }),
+      cycle('home-fridge', '🧊', 'Clean the fridge', 'Kitchen', 30, 60),
+      cycle('home-kettle', '🫖', 'Descale the kettle', 'Kitchen', 30, 60),
+      cycle('home-filter', '🚰', 'Water filter cartridge', 'Kitchen', 30, 60, {
+        steps: [{ label: 'Change', min: 30, max: 60 }], note: 'Check the cartridge box for how long it lasts.' }),
+      cycle('home-vacuum', '🧹', 'Vacuum', 'Cleaning', 3, 7, { pick: true }),
+      cycle('home-floors', '🪣', 'Mop the floors', 'Cleaning', 7, 14),
+      cycle('home-bathroom', '🛁', 'Clean the bathroom', 'Cleaning', 7, 14, { pick: true }),
+      cycle('home-washer', '🌀', 'Washing machine: hot empty cycle', 'Laundry', 30, 60,
+        { note: 'Wipe the door seal and the detergent drawer too.' }),
+      cycle('home-smoke', '🚨', 'Test the smoke alarm', 'Safety', 180, 365),
+    ],
+  },
+  {
+    area: { id: 'pets', name: 'Pets', icon: '🐾' },
+    tasks: [
+      daily('pets-feed-am', '🥣', 'Feed in the morning', 'Food', 'morning', { pick: true }),
+      daily('pets-feed-pm', '🥣', 'Feed in the evening', 'Food', 'evening', { pick: true }),
+      daily('pets-water', '💧', 'Fresh water', 'Food', 'anytime', { pick: true }),
+      cycle('pets-litter', '🧺', 'Litter box', 'Care', 1, 2),
+      cycle('pets-walk', '🦮', 'Long walk', 'Care', 1, 2),
+      cycle('pets-fleas', '🐜', 'Flea and tick treatment', 'Health', 28, 30, { pick: true }),
+      cycle('pets-worms', '💊', 'Deworming', 'Health', 90, 90, { pick: true }),
+      cycle('pets-vet', '🩺', 'Vet check-up and vaccines', 'Health', 330, 365, { pick: true }),
+      cycle('pets-claws', '✂️', 'Trim the claws', 'Care', 14, 28),
+    ],
+  },
 ];

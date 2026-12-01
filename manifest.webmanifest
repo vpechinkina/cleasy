@@ -1,7 +1,7 @@
 {
-  "name": "Cleasy: skincare and hygiene",
-  "short_name": "Cleasy",
-  "description": "What to do today: skincare routine, bedding, towels, hair, clothes.",
+  "name": "Afterglow: daily routines",
+  "short_name": "Afterglow",
+  "description": "What to do today: routines and habits for hygiene, health, home and anything else.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",

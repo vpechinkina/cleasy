@@ -1,10 +1,14 @@
 // Service worker (module): offline cache and a daily summary reminder.
 // Bump VERSION whenever app files change.
 import { careScore, todayStr } from './engine.js';
+import { migrate } from './migrate.js';
 
-const VERSION = 'cleasy-v20';
+const VERSION = 'afterglow-v22';
+const DATA = 'afterglow-data';
+// 'cleasy-daily': reminders turned on before the app was renamed (the app moves them on its next start)
+const TAGS = ['afterglow-daily', 'cleasy-daily'];
 const ASSETS = [
-  './', './index.html', './style.css', './app.js', './engine.js', './defaults.js',
+  './', './index.html', './style.css', './app.js', './engine.js', './defaults.js', './migrate.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
@@ -18,7 +22,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== 'cleasy-data').map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== DATA).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -43,9 +47,10 @@ self.addEventListener('fetch', (e) => {
 // The app puts a copy of its data in Cache Storage (localStorage isn't visible from here).
 
 async function dailySummary() {
-  const res = await caches.open('cleasy-data').then((c) => c.match('./__state.json'));
+  const res = await caches.open(DATA).then((c) => c.match('./__state.json'));
   if (!res) return;
-  const state = await res.json();
+  // a copy saved by an older version is brought up to date first
+  const state = migrate(await res.json());
   if (state.day?.ended) return; // day closed: she's asleep, no reminders
   const date = state.day?.current || todayStr(new Date(), state.settings?.dayStart);
   const sc = careScore(state.tasks, state.events, date, { ...state.settings, periods: state.periods || [], illnesses: state.illnesses || [] }, Date.now());
@@ -56,12 +61,12 @@ async function dailySummary() {
     body: names + (left.length > 3 ? '…' : ''),
     icon: 'icons/icon-192.png',
     badge: 'icons/icon-192.png',
-    tag: 'cleasy-daily',
+    tag: 'afterglow-daily',
   });
 }
 
 self.addEventListener('periodicsync', (e) => {
-  if (e.tag === 'cleasy-daily') e.waitUntil(dailySummary());
+  if (TAGS.includes(e.tag)) e.waitUntil(dailySummary());
 });
 
 self.addEventListener('notificationclick', (e) => {

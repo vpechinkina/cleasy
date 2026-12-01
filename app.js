@@ -2,15 +2,19 @@ import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, illnessStatus, postponedUntil, postponeMax, careScore, SCORE, dayPart, partsOf,
 } from './engine.js';
-import { DEFAULT_SETTINGS, DEFAULT_TASKS, GROUPS, KINDS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
+import { DEFAULT_TASKS, TIMES_OF_DAY, REPEATS, FOOD, AREA_SETS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
+import { migrate } from './migrate.js';
 
-const KEY = 'cleasy:v1';
-const APP_VERSION = '2026-11-29.13'; // shown in Settings; bump together with VERSION in sw.js
+const KEY = 'afterglow:v1';
+const OLD_KEY = 'cleasy:v1'; // the app used to be called Cleasy
+const REMINDER_TAG = 'afterglow-daily';
+const OLD_REMINDER_TAG = 'cleasy-daily';
+const APP_VERSION = '2026-12-01.1'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 const BRA_MODES = { daily: 'I wear one every day', sometimes: 'Some days', none: 'I don’t wear one' };
 const EMOJI_GENDERS = { neutral: '🧑 Person', female: '👩 Woman', male: '👨 Man' };
-const SETTINGS_CATS = { info: 'Info', clothes: 'Clothes', timings: 'Timings', cycle: 'Health', look: 'Look', app: 'App' };
+const SETTINGS_CATS = { info: 'Info', areas: 'Areas', clothes: 'Clothes', timings: 'Timings', cycle: 'Health', look: 'Look', app: 'App' };
 const THEMES = { system: 'Like the phone', light: '☀ Light', dark: '☾ Dark' };
 
 // ── Storage ─────────────────────────────────────────────────────
@@ -19,101 +23,14 @@ function clone(x) {
   return JSON.parse(JSON.stringify(x));
 }
 
-function freshState() {
-  return { version: 1, settings: clone(DEFAULT_SETTINGS), tasks: clone(DEFAULT_TASKS), events: [], periods: [], illnesses: [], products: [], seenWarnings: [], removedDefaults: [], day: null };
-}
-
-const DEFAULT_BY_ID = Object.fromEntries(DEFAULT_TASKS.map((t) => [t.id, t]));
-
 function load() {
   let s = null;
   try {
-    const raw = localStorage.getItem(KEY);
+    // data saved under the old name is picked up once; the old copy stays as a fallback
+    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY);
     if (raw) s = JSON.parse(raw);
   } catch (e) { /* empty or unavailable: start fresh */ }
-  if (!s || !Array.isArray(s.tasks)) s = freshState();
-  // “I don't wear a bra” became one of three options
-  if (s.settings && !s.settings.braMode && s.settings.noBra) s.settings.braMode = 'none';
-  s.settings = { ...DEFAULT_SETTINGS, ...s.settings };
-  s.events = s.events || [];
-  s.periods = s.periods || [];
-  s.illnesses = s.illnesses || [];
-  s.products = s.products || [];
-  s.seenWarnings = s.seenWarnings || [];
-  // The current day changes only when the user taps “Start new day” (after sleeping), never by the clock
-  if (!s.day?.current) s.day = { current: todayStr(new Date(), s.settings.dayStart), ended: false };
-  s.removedDefaults = s.removedDefaults || [];
-  if (!s.settings.startedAt) s.settings.startedAt = todayStr(new Date(), s.settings.dayStart);
-  if (!s.settings.planStart) s.settings.planStart = s.settings.startedAt;
-  // Fields added to default tasks in later app versions (e.g. SPF skip reasons) are filled in.
-  // Only missing keys are added, so anything the user changed stays as it is; cleared values are
-  // stored as null/false rather than deleted, so they don't come back.
-  for (const t of s.tasks) {
-    const d = DEFAULT_BY_ID[t.id];
-    if (!d) continue;
-    for (const k of Object.keys(d)) if (!(k in t)) t[k] = clone(d[k]);
-  }
-  // Custom tasks from before per-task product types: infer them from the products already attached
-  for (const t of s.tasks) {
-    if (Array.isArray(t.productTypes)) continue;
-    t.productTypes = [...new Set((t.products || [])
-      .map((id) => s.products.find((p) => p.id === id)?.type).filter(Boolean))];
-  }
-  // Old default wording that was renamed later; changed only if the user still has the old text
-  const RENAMES = {
-    underwear: { name: ['Clean underwear', 'Change underwear'] },
-    socks: { name: ['Clean socks', 'Change socks'] },
-    sleeptee: { step: ['Change', 'Put in the laundry'] },
-    daytee: { step: ['Change', 'Put in the laundry'] },
-    bathtowel: {
-      useLabel: ['shower', 'showers'],
-      note: ['Counts +1 by itself when you check off a shower; tap +1 for extra uses.', DEFAULT_BY_ID.bathtowel.note],
-    },
-    bra: { useLabel: ['worn', 'wears'], note: ['Tap +1 when you put it on.', DEFAULT_BY_ID.bra.note] },
-    mask: { icon: ['🧖‍♀️', '🎭'], name: ['Exfoliating mask', 'Exfoliation'] },
-    cream: { icon: ['🧴', '💧'], name: ['Moisturizer', 'Moisturizing'] },
-    // product-named steps got general names; the products are shown under the name
-    wash: { name: ['Cleanse face', 'Cleansing'] },
-    tonic: { name: ['Toner', 'Toning'] },
-    retinol: { name: ['Retinoid', 'Retinoid treatment'] },
-    spf: { name: ['SPF', 'Sun protection'] },
-    toothbrush: { note: ['Every 2–3 months, or sooner if the bristles splay out or after being ill.', DEFAULT_BY_ID.toothbrush.note] },
-    pillowcase: { icon: ['💤', '☁️'] },
-    facetowel: { icon: ['🧽', '😌'] },
-    hair: { icon: ['💇‍♀️', '👩'] },
-    'depil-legs': { icon: ['🦵', '🪒🦵'] },
-    'depil-underarms': { icon: ['🪒', '🪒👕'] },
-    'depil-bikini': { icon: ['🪒', '🪒👙'] },
-    'depil-arms': { icon: ['💪', '🪒💪'] },
-    'depil-face': { icon: ['👄', '🪒👄'] },
-  };
-  for (const t of s.tasks) {
-    const r = RENAMES[t.id];
-    if (!r) continue;
-    for (const k of ['name', 'note', 'useLabel', 'icon']) if (r[k] && t[k] === r[k][0]) t[k] = r[k][1];
-    if (r.step && t.steps) for (const st of t.steps) if (st.label === r.step[0]) st.label = r.step[1];
-  }
-  // Jeans used to be a default counter; now they're covered by the laundry guide in All tasks
-  if (!s.removedDefaults.includes('jeans')) {
-    s.tasks = s.tasks.filter((t) => t.id !== 'jeans');
-    s.removedDefaults.push('jeans');
-  }
-  // One “Hair removal” task became one per area. The old one goes if it was never used;
-  // otherwise it stays, but no longer rides along with the shower.
-  const depil = s.tasks.find((t) => t.id === 'depilation');
-  if (depil) {
-    if (depil.enabled === false && !s.events.some((e) => e.taskId === 'depilation')) {
-      s.tasks = s.tasks.filter((t) => t !== depil);
-    } else {
-      depil.withShower = false;
-    }
-  }
-  // Default tasks added in later app versions show up automatically (unless the user deleted them)
-  const have = new Set(s.tasks.map((t) => t.id));
-  for (const t of DEFAULT_TASKS) {
-    if (!have.has(t.id) && !s.removedDefaults.includes(t.id)) s.tasks.push(clone(t));
-  }
-  return s;
+  return migrate(s);
 }
 
 let saveFailed = false;
@@ -130,13 +47,16 @@ function save() {
 // Copy of the data for background reminders: the service worker can't read localStorage, but it can read Cache Storage.
 function snapshotForReminders() {
   try {
-    caches?.open('cleasy-data')
+    caches?.open('afterglow-data')
       .then((c) => c.put('./__state.json', new Response(JSON.stringify(state), { headers: { 'Content-Type': 'application/json' } })))
       .catch(() => {});
   } catch { /* no Cache Storage: reminders just won't work */ }
 }
 
 let state = load();
+// stored right away: data from before an update (or under the old name) moves to the current shape and key,
+// and the background copy for reminders is refreshed
+save();
 /** Today's date, honouring the custom day start (e.g. 04:00 for late nights). */
 function today() {
   return state?.day?.current || calendarDay();
@@ -216,7 +136,12 @@ function cycleTitle(t, step) {
 }
 
 function scheduleSummary(t) {
-  switch (t.kind) {
+  const when = (t.repeat === 'daily' || t.repeat === 'weekly') && t.timeOfDay && t.timeOfDay !== 'anytime'
+    ? ` · ${lowerFirst(TIMES_OF_DAY[t.timeOfDay])}` : '';
+  return repeatSummary(t) + when;
+}
+function repeatSummary(t) {
+  switch (t.repeat) {
     case 'daily': return t.optional ? 'every day, optional' : 'every day';
     case 'weekly': {
       const d = (t.days || []).map((x) => WD[x]).join(', ') || 'no days picked';
@@ -333,6 +258,27 @@ function renderDayEnded(date) {
   </section>`;
 }
 
+// ── Areas ───────────────────────────────────────────────────────
+
+const AREA_KEY = 'afterglow:area';
+const areaById = (id) => state.areas.find((a) => a.id === id);
+const areaTitle = (a) => `${a.icon ? `${esc(personalEmoji(a.icon))} ` : ''}${esc(a.name)}`;
+/** Areas that have something switched on: only these are offered as a filter on Today. */
+const busyAreas = () => state.areas.filter((a) => state.tasks.some((t) => t.area === a.id && t.enabled !== false));
+/** The area Today is filtered to (remembered on this phone), or null for all of them. */
+function shownArea() {
+  let id = null;
+  try { id = localStorage.getItem(AREA_KEY); } catch { /* not remembered */ }
+  return id && busyAreas().length > 1 && busyAreas().some((a) => a.id === id) ? id : null;
+}
+function areaChips() {
+  const list = busyAreas();
+  if (list.length < 2) return '';
+  const cur = shownArea();
+  const chip = (id, label) => `<button type="button" data-action="show-area" data-id="${id}"${id === (cur || '') ? ' class="active"' : ''}>${label}</button>`;
+  return `<nav class="subtabs areas">${chip('', 'All')}${list.map((a) => chip(a.id, areaTitle(a))).join('')}</nav>`;
+}
+
 function renderToday() {
   const date = today();
   if (state.day?.ended) return renderDayEnded(date);
@@ -340,12 +286,16 @@ function renderToday() {
   const ev = state.events;
   const cx = ctx();
   const ps = periodStatus(state.periods, date, cx);
-  const live = state.tasks.filter((t) => t.enabled !== false && (t.during !== 'period' || ps.inPeriod));
+  const area = shownArea();
+  const live = state.tasks.filter((t) => t.enabled !== false && (t.during !== 'period' || ps.inPeriod) &&
+    (!area || t.area === area));
 
-  // Daily and weekly tasks of one group (morning, evening, every day, ...) as { html, open }:
-  // open = still to do today (not done, skipped or blocked)
-  const routine = (group) => live
-    .filter((t) => t.group === group && (t.kind === 'daily' || t.kind === 'weekly'))
+  // Daily and weekly tasks of one time of day (morning, evening, any time) as { html, open }:
+  // open = still to do today (not done, skipped or blocked).
+  // “Only during period” tasks for any time of day get their own section with the pads.
+  const routine = (time, period = false) => live
+    .filter((t) => (t.repeat === 'daily' || t.repeat === 'weekly') && (t.timeOfDay || 'anytime') === time &&
+      (time !== 'anytime' || (t.during === 'period') === period))
     .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
     .map((t) => {
       if (!isScheduled(t, date, cx)) return null;
@@ -359,11 +309,11 @@ function renderToday() {
         return { html: row({ t, title: t.name, muted: true,
           sub: `skipping today${why ? `: ${esc(why)}` : ''} · <button class="link" data-action="unskip" data-id="${t.id}">bring back</button>` }) };
       }
-      let sub = joinSub(howTo(t), t.optional && !t.skipReasons ? 'if you go out during the day' : '');
+      let sub = joinSub(t.food ? esc(FOOD[t.food]) : '', howTo(t), t.optional && !t.skipReasons ? 'if you go out during the day' : '');
       if (!isDone && t.skipReasons?.length) {
         sub += `${sub ? ' · ' : ''}skip: ${t.skipReasons.map((r) =>
           `<button class="link" data-action="skip" data-id="${t.id}" data-reason="${r.id}">${esc(r.label)}</button>`).join(', ')}`;
-      } else if (t.kind === 'weekly' && !isDone) {
+      } else if (t.repeat === 'weekly' && !isDone) {
         sub += `${sub ? ' · ' : ''}<button class="link" data-action="skip" data-id="${t.id}">skip today</button>`;
       }
       return { html: row({ t, title: t.name, sub, done: isDone }), open: !isDone && !t.optional };
@@ -379,22 +329,23 @@ function renderToday() {
   parts.forEach((g, i) => {
     const items = routine(g);
     const ci = parts.indexOf(part);
-    if (i === ci) partNow.push(section(`${GROUPS[g]} · now`, html(items)));
-    else if (i < ci && items.some((x) => x.open)) partNow.unshift(section(`${GROUPS[g]} · still left`, html(items)));
-    else partLater.push(section(i < ci ? GROUPS[g] : `${GROUPS[g]} · later`, html(items), { collapsed: true, key: g }));
+    const name = TIMES_OF_DAY[g];
+    if (i === ci) partNow.push(section(`${name} · now`, html(items)));
+    else if (i < ci && items.some((x) => x.open)) partNow.unshift(section(`${name} · still left`, html(items)));
+    else partLater.push(section(i < ci ? name : `${name} · later`, html(items), { collapsed: true, key: g }));
   });
 
   const now = [], may = [], soon = [], counters = [], periodRows = [], wearRows = [];
 
   // Tasks to do together with the shower: due or doable today and not done yet
-  const withShower = live.filter((t) => t.withShower && t.kind === 'cycle' && t.id !== 'shower' &&
+  const withShower = live.filter((t) => t.withShower && t.repeat === 'cycle' && t.id !== 'shower' &&
     !(t.pausedUntil && date <= t.pausedUntil)).map((t) => ({ t, info: cycleInfo(t, ev, date, cx) }))
     .filter(({ t, info }) => !info.doneToday && ['window', 'due', 'overdue'].includes(info.status) && !postponedUntil(ev, t.id, date))
     .map(({ t, info }) => cycleTitle(t, info.step));
   const companions = (t) => (t.id === 'shower' && withShower.length ? `with it: ${esc(withShower.join(', '))}` : '');
 
   for (const t of live) {
-    if (t.kind === 'cycle') {
+    if (t.repeat === 'cycle') {
       if (t.pausedUntil && date <= t.pausedUntil) continue;
       const info = cycleInfo(t, ev, date, cx);
       const step = info.doneToday ? info.doneTodayStep : info.step;
@@ -430,7 +381,7 @@ function renderToday() {
       } else {
         now.push({ k: info.status === 'overdue' ? 100 + info.overBy : 50, html: row({ t, title, sub, hold: postponeMax(info) }) });
       }
-    } else if (t.kind === 'uses') {
+    } else if (t.repeat === 'uses') {
       const info = usesInfo(t, ev);
       const usedToday = hasEvent(ev, t.id, date, 'use');
       const changedToday = hasEvent(ev, t.id, date, 'done');
@@ -481,7 +432,7 @@ function renderToday() {
       </div>`;
       counters.push(`<li class="row${info.status === 'due' || info.status === 'overdue' ? ' hot' : ''}">
         <div class="body"><div class="title">${ico(t)}${esc(t.name)}</div><div class="sub">${sub}</div>${extra}${noteBlock(t)}</div>${infoBtn(t)}</li>`);
-    } else if (t.kind === 'hours') {
+    } else if (t.repeat === 'hours') {
       const info = hoursInfo(t, ev, Date.now());
       const sub = info.status === 'unknown'
         ? `every ${range(t.minH, t.maxH)} h · tap “changed”`
@@ -492,7 +443,7 @@ function renderToday() {
       periodRows.push(`<li class="row${hot ? ' hot' : ''}"><div class="body"><div class="title">${ico(t)}${esc(t.name)}</div><div class="sub">${sub}</div>
         <div class="actions"><button class="btn small" data-action="change" data-id="${t.id}">changed</button>
         ${usedToday ? `<button class="link" data-action="unchange" data-id="${t.id}">undo</button>` : ''}</div>${noteBlock(t)}</div>${infoBtn(t)}</li>`);
-    } else if (t.kind === 'once') {
+    } else if (t.repeat === 'once') {
       const info = onceInfo(t, ev);
       const doneToday = hasEvent(ev, t.id, date);
       if (info.done && !doneToday) continue;
@@ -506,11 +457,9 @@ function renderToday() {
 
   const body = [
     section('Due', sortK(now, true)),
-    section(GROUPS.period, [...periodRows, ...html(routine('period'))]),
+    section('Period', [...periodRows, ...html(routine('anytime', true))]),
     ...partNow,
-    section(GROUPS.daily, [...html(routine('daily')), ...wearRows]),
-    // daily/weekly tasks from other groups, if the user adds any
-    ...['hair', 'bed', 'towels', 'clothes', 'body', 'health', 'other'].map((g) => section(GROUPS[g], html(routine(g)))),
+    section(TIMES_OF_DAY.anytime, [...html(routine('anytime')), ...wearRows]),
     section('Counters', counters),
     section('Can do today', sortK(may, true)),
     ...partLater,
@@ -531,6 +480,7 @@ function renderToday() {
     view.notice ? `<section class="notice"><p>${esc(view.notice)}</p><button class="btn small" data-action="dismiss-notice">Got it</button></section>` : '',
     renderScore(date),
     renderFeelingCard(ps, illnessStatus(state.illnesses, date)),
+    areaChips(),
     body,
   ].join('');
 }
@@ -547,16 +497,16 @@ function nextStep(items) {
   // tasks of a later part of the day aren't “next” yet
   const parts = partsOf(state.settings);
   const later = parts.slice(parts.indexOf(currentPart()) + 1);
-  const left = items.filter((x) => !x.done && !later.includes(x.t.group));
+  const left = items.filter((x) => !x.done && !later.includes(x.t.timeOfDay));
   if (!left.length) return null;
-  const rank = (x) => (x.t.kind === 'hours' ? -1 : x.t.kind === 'cycle' || x.t.kind === 'uses' ? 0 : 1);
-  const groupOrder = ['morning', 'midday', 'daily', 'evening'];
+  const rank = (x) => (x.t.repeat === 'hours' ? -1 : x.t.repeat === 'cycle' || x.t.repeat === 'uses' ? 0 : 1);
+  const timeOrder = ['morning', 'midday', 'anytime', 'evening'];
   left.sort((a, b) => rank(a) - rank(b) ||
     (b.info?.since ?? 0) - (a.info?.since ?? 0) ||
-    groupOrder.indexOf(a.t.group) - groupOrder.indexOf(b.t.group) ||
+    timeOrder.indexOf(a.t.timeOfDay) - timeOrder.indexOf(b.t.timeOfDay) ||
     (a.t.order ?? 99) - (b.t.order ?? 99));
   const x = left[0];
-  return x.t.kind === 'cycle' ? cycleTitle(x.t, x.info.step) : x.t.name;
+  return x.t.repeat === 'cycle' ? cycleTitle(x.t, x.info.step) : x.t.name;
 }
 
 /**
@@ -677,17 +627,27 @@ const LAUNDRY_GUIDE = `<details class="section guide"><summary><h2>🧺 How ofte
 </details>`;
 
 function renderTasks() {
-  const groups = Object.keys(GROUPS).map((g) => {
-    const items = state.tasks.filter((t) => t.group === g)
-      .sort((a, b) => (a.enabled === false) - (b.enabled === false) || (a.order ?? 99) - (b.order ?? 99))
-      .map((t) => `<li class="row link-row${t.enabled === false ? ' muted' : ''}" data-action="edit" data-id="${t.id}">
+  const item = (t) => `<li class="row link-row${t.enabled === false ? ' muted' : ''}" data-action="edit" data-id="${t.id}">
         <div class="body"><div class="title">${ico(t)}${esc(t.name)}${t.enabled === false ? ' · off' : ''}${t.pausedUntil && t.pausedUntil >= today() ? ' · paused' : ''}</div>
-        <div class="sub">${esc(scheduleSummary(t))}</div></div><span class="chev">›</span></li>`);
-    const list = items.length ? `<section class="section"><h2>${GROUPS[g]}</h2><ul class="list">${items.join('')}</ul></section>` : '';
-    return g === 'clothes' ? list + LAUNDRY_GUIDE : list;
+        <div class="sub">${esc(scheduleSummary(t))}</div></div><span class="chev">›</span></li>`;
+  // Within an area: tasks without a group first, then the groups in the order they first appear;
+  // inside a group, on in front of off, then by time of day and order
+  const times = Object.keys(TIMES_OF_DAY);
+  const byTime = (t) => (t.repeat === 'daily' || t.repeat === 'weekly' ? times.indexOf(t.timeOfDay) : times.length);
+  const sorted = (list) => [...list].sort((a, b) => (a.enabled === false) - (b.enabled === false) ||
+    byTime(a) - byTime(b) || (a.order ?? 99) - (b.order ?? 99));
+  const areas = state.areas.map((a) => {
+    const tasks = state.tasks.filter((t) => t.area === a.id);
+    const groups = [...new Set(tasks.map((t) => t.group || ''))].sort((x, y) => (x ? 1 : 0) - (y ? 1 : 0));
+    const body = groups.map((g) => {
+      const list = sorted(tasks.filter((t) => (t.group || '') === g)).map(item).join('');
+      const sub = `${g ? `<h3>${esc(g)}</h3>` : ''}<ul class="list">${list}</ul>`;
+      return a.id === 'hygiene' && g === 'Clothes' ? sub + LAUNDRY_GUIDE : sub;
+    }).join('');
+    return `<section class="section area"><h2>${areaTitle(a)}</h2>${body || '<p class="sub">No tasks yet.</p>'}</section>`;
   });
   return `<header class="top"><div class="date">All tasks</div>
-    <button class="btn" data-action="new">+ Add</button></header>${groups.join('')}`;
+    <button class="btn" data-action="new">+ Add</button></header>${areas.join('')}`;
 }
 
 // ── Task editor ─────────────────────────────────────────────────
@@ -722,29 +682,29 @@ function rowsEditor(kind, rows) {
 function renderEditor() {
   const t = view.draft;
   const isNew = !state.tasks.some((x) => x.id === t.id);
-  const others = state.tasks.filter((x) => x.id !== t.id && (x.kind === 'daily' || x.kind === 'weekly'));
+  const others = state.tasks.filter((x) => x.id !== t.id && (x.repeat === 'daily' || x.repeat === 'weekly'));
   const rules = t.rules || {};
   const ruleBox = (name, list) => others.map((o) => `<label class="chip"><input type="checkbox" name="${name}" value="${o.id}"${list?.includes(o.id) ? ' checked' : ''}> ${esc(o.name)}</label>`).join('');
 
   let specific = '';
-  if (t.kind === 'daily') {
+  if (t.repeat === 'daily') {
     specific = `<label class="chip"><input type="checkbox" name="optional"${t.optional ? ' checked' : ''}> optional (doesn’t count toward the score)</label>`;
-  } else if (t.kind === 'weekly') {
+  } else if (t.repeat === 'weekly') {
     specific = field('Days', `<div class="chips">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="chip"><input type="checkbox" name="days" value="${d}"${(t.days || []).includes(d) ? ' checked' : ''}> ${WD[d]}</label>`).join('')}</div>`) +
       field('Start on', `<input type="date" name="startDate" value="${esc(t.startDate || '')}">`, 'Empty means right away.');
-  } else if (t.kind === 'cycle') {
+  } else if (t.repeat === 'cycle') {
     specific = field('Steps (days since last time)', rowsEditor('step', t.steps),
       'Several steps take turns, e.g. flip → change.') +
       field('Phased plan', rowsEditor('phase', t.phases || []),
         `Optional. Days count from the routine start (${shortDate(state.settings.planStart)}) and replace the interval.`);
-  } else if (t.kind === 'hours') {
+  } else if (t.repeat === 'hours') {
     specific = `<div class="minirow"><label>min ${num('minH', t.minH, 1)} h</label><label>max ${num('maxH', t.maxH, 1)} h</label></div>`;
-  } else if (t.kind === 'uses') {
+  } else if (t.repeat === 'uses') {
     specific = `<div class="minirow"><label>min ${num('min', t.min, 1)}</label><label>max ${num('max', t.max, 1)}</label></div>` +
       field('+1 button label', `<input name="useLabel" value="${esc(t.useLabel || '')}" placeholder="e.g. shower">`);
   }
 
-  const rulesHtml = (t.kind === 'daily' || t.kind === 'weekly') && others.length ? `
+  const rulesHtml = (t.repeat === 'daily' || t.repeat === 'weekly') && others.length ? `
     <details class="field"><summary>Rules</summary>
       <span>Not on the same day as</span><div class="chips">${ruleBox('notSameDay', rules.notSameDay)}</div>
       <span>Not on the day after</span><div class="chips">${ruleBox('notDayAfter', rules.notDayAfter)}</div>
@@ -754,8 +714,8 @@ function renderEditor() {
   if (!isNew) {
     const date = today();
     const hist = state.events.filter((e) => e.taskId === t.id).sort((a, b) => b.ts - a.ts).slice(0, 15);
-    const typeName = { done: t.kind === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped', postpone: 'postponed' };
-    const stepSel = t.kind === 'cycle' && t.steps.length > 1 ? (() => {
+    const typeName = { done: t.repeat === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped', postpone: 'postponed' };
+    const stepSel = t.repeat === 'cycle' && t.steps.length > 1 ? (() => {
       const info = cycleInfo(t, state.events, addDays(date, 1), ctx());
       return field('Next step', `<select name="nextStep" data-action="set-next">${t.steps.map((s, i) => `<option value="${i}"${i === info.nextStepIndex ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`);
     })() : '';
@@ -763,7 +723,7 @@ function renderEditor() {
     status = `<section class="section"><h2>Log</h2>
       ${stepSel}
       <div class="minirow"><input type="date" name="markDate" value="${date}" max="${date}">
-        <button type="button" class="btn small" data-action="mark-date">${t.kind === 'uses' ? 'Changed on this day' : 'Done on this day'}</button></div>
+        <button type="button" class="btn small" data-action="mark-date">${t.repeat === 'uses' ? 'Changed on this day' : 'Done on this day'}</button></div>
       <div class="minirow">${paused
         ? `<span>Paused until ${shortDate(t.pausedUntil)}</span><button type="button" class="btn small" data-action="unpause">Resume</button>`
         : `<input type="date" name="pauseDate" value="${addDays(date, 7)}" min="${date}"><button type="button" class="btn small quiet" data-action="pause">Pause until</button>`}</div>
@@ -778,18 +738,28 @@ function renderEditor() {
       ${field('Name', `<input name="name" value="${esc(t.name)}" required>`)}
     </div>
     <div class="two">
-      ${field('Group', `<select name="group">${Object.entries(GROUPS)
-        .filter(([k]) => k !== 'midday' || state.settings.middayOn !== false || t.group === 'midday').map(([k, v]) => `<option value="${k}"${k === t.group ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
-      ${field('How often', `<select name="kind" data-action="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}"${k === t.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
+      ${field('Area', `<select name="area" data-action="area">${state.areas.map((a) =>
+        `<option value="${esc(a.id)}"${a.id === t.area ? ' selected' : ''}>${a.icon ? `${esc(a.icon)} ` : ''}${esc(a.name)}</option>`).join('')}</select>`)}
+      ${field('Group', `<input name="group" value="${esc(t.group || '')}" list="area-groups" placeholder="optional">
+        <datalist id="area-groups">${[...new Set(state.tasks.filter((x) => x.area === t.area && x.group).map((x) => x.group))]
+          .map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`)}
+    </div>
+    <div class="two">
+      ${t.repeat === 'daily' || t.repeat === 'weekly' ? field('Time of day', `<select name="timeOfDay">${Object.entries(TIMES_OF_DAY)
+        .filter(([k]) => k !== 'midday' || state.settings.middayOn !== false || t.timeOfDay === 'midday')
+        .map(([k, v]) => `<option value="${k}"${k === (t.timeOfDay || 'anytime') ? ' selected' : ''}>${v}</option>`).join('')}</select>`) : ''}
+      ${t.repeat === 'daily' || t.repeat === 'weekly' ? field('Food', `<select name="food"><option value="">—</option>${Object.entries(FOOD)
+        .map(([k, v]) => `<option value="${k}"${k === t.food ? ' selected' : ''}>${v}</option>`).join('')}</select>`) : ''}
+      ${field('How often', `<select name="repeat" data-action="repeat">${Object.entries(REPEATS).map(([k, v]) => `<option value="${k}"${k === t.repeat ? ' selected' : ''}>${v}</option>`).join('')}</select>`)}
     </div>
     ${specific}
     ${productSection(t)}
     ${rulesHtml}
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
-    ${t.kind === 'cycle' || t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
-    ${t.kind === 'cycle' ? `<label class="chip"><input type="checkbox" name="afterIllness"${t.afterIllness ? ' checked' : ''}> change after being ill</label>` : ''}
-    ${t.kind === 'cycle' && t.id !== 'shower' ? `<label class="chip"><input type="checkbox" name="withShower"${t.withShower ? ' checked' : ''}> do it in the shower</label>` : ''}
-    ${t.kind === 'uses' ? `<label class="chip"><input type="checkbox" name="autoUse"${t.autoUse === 'shower' ? ' checked' : ''}> +1 by itself after a shower</label>` : ''}
+    ${t.repeat === 'cycle' || t.repeat === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
+    ${t.repeat === 'cycle' ? `<label class="chip"><input type="checkbox" name="afterIllness"${t.afterIllness ? ' checked' : ''}> change after being ill</label>` : ''}
+    ${t.repeat === 'cycle' && t.id !== 'shower' ? `<label class="chip"><input type="checkbox" name="withShower"${t.withShower ? ' checked' : ''}> do it in the shower</label>` : ''}
+    ${t.repeat === 'uses' ? `<label class="chip"><input type="checkbox" name="autoUse"${t.autoUse === 'shower' ? ' checked' : ''}> +1 by itself after a shower</label>` : ''}
     <label class="chip"><input type="checkbox" name="during"${t.during === 'period' ? ' checked' : ''}> only during period</label>
     <label class="chip"><input type="checkbox" name="enabled"${t.enabled !== false ? ' checked' : ''}> enabled</label>
     <div class="actions"><button class="btn primary" type="submit">Save</button>
@@ -823,11 +793,15 @@ function collectForm() {
   const t = view.draft;
   t.name = (fd.get('name') || '').trim() || 'Untitled';
   t.icon = (fd.get('icon') || '').trim();
-  t.group = fd.get('group');
+  t.area = fd.get('area') || t.area;
+  t.group = (fd.get('group') || '').trim() || null;
+  if (fd.has('timeOfDay')) t.timeOfDay = fd.get('timeOfDay');
+  if (fd.has('food')) t.food = fd.get('food') || null;
+  if (!t.timeOfDay) t.timeOfDay = 'anytime';
   t.note = fd.get('note') || '';
   t.enabled = fd.get('enabled') === 'on';
   t.during = fd.get('during') === 'on' ? 'period' : null;
-  if (t.kind === 'cycle' || t.kind === 'uses') t.earlyBonus = fd.get('earlyBonus') === 'on';
+  if (t.repeat === 'cycle' || t.repeat === 'uses') t.earlyBonus = fd.get('earlyBonus') === 'on';
   const n = (k, d) => { const v = parseInt(fd.get(k), 10); return Number.isFinite(v) ? v : d; };
   t.productTypes = fd.getAll('productTypes');
   // keep only products of the allowed types
@@ -835,21 +809,21 @@ function collectForm() {
     const p = state.products.find((x) => x.id === id);
     return p && t.productTypes.includes(p.type);
   });
-  if (t.kind === 'cycle' && t.id !== 'shower') t.withShower = fd.get('withShower') === 'on';
-  if (t.kind === 'cycle') t.afterIllness = fd.get('afterIllness') === 'on';
-  if (t.kind === 'uses') t.autoUse = fd.get('autoUse') === 'on' ? 'shower' : null;
+  if (t.repeat === 'cycle' && t.id !== 'shower') t.withShower = fd.get('withShower') === 'on';
+  if (t.repeat === 'cycle') t.afterIllness = fd.get('afterIllness') === 'on';
+  if (t.repeat === 'uses') t.autoUse = fd.get('autoUse') === 'on' ? 'shower' : null;
   t.waterBefore = fd.get('waterBefore') === 'on';
   t.rinseAfter = fd.get('rinseAfter') === 'on';
   t.leaveMin = Math.max(0, n('leaveMin', 0)) || null;
-  if (t.kind === 'daily') t.optional = fd.get('optional') === 'on';
-  if (t.kind === 'weekly') {
+  if (t.repeat === 'daily') t.optional = fd.get('optional') === 'on';
+  if (t.repeat === 'weekly') {
     t.days = fd.getAll('days').map(Number);
     t.startDate = fd.get('startDate') || null;
   }
-  if (t.kind === 'daily' || t.kind === 'weekly') {
+  if (t.repeat === 'daily' || t.repeat === 'weekly') {
     t.rules = { notSameDay: fd.getAll('notSameDay'), notDayAfter: fd.getAll('notDayAfter') };
   }
-  if (t.kind === 'cycle') {
+  if (t.repeat === 'cycle') {
     t.steps = t.steps.map((s, i) => {
       const min = Math.max(1, n(`step-min-${i}`, s.min));
       return { label: (fd.get(`step-label-${i}`) || '').trim() || 'Do it', min, max: Math.max(min, n(`step-max-${i}`, s.max)) };
@@ -859,22 +833,22 @@ function collectForm() {
       return { fromDay: Math.max(0, n(`phase-from-${i}`, p.fromDay)), min, max: Math.max(min, n(`phase-max-${i}`, p.max)) };
     });
   }
-  if (t.kind === 'hours') {
+  if (t.repeat === 'hours') {
     t.minH = Math.max(1, n('minH', t.minH));
     t.maxH = Math.max(t.minH, n('maxH', t.maxH));
   }
-  if (t.kind === 'uses') {
+  if (t.repeat === 'uses') {
     t.min = Math.max(1, n('min', t.min));
     t.max = Math.max(t.min, n('max', t.max));
     t.useLabel = (fd.get('useLabel') || '').trim();
   }
 }
 
-function applyKindDefaults(t) {
-  if (t.kind === 'weekly' && !t.days) t.days = [];
-  if (t.kind === 'cycle' && !t.steps) t.steps = [{ label: 'Do it', min: 7, max: 7 }];
-  if (t.kind === 'uses' && !t.min) { t.min = 3; t.max = 4; }
-  if (t.kind === 'hours' && !t.minH) { t.minH = 4; t.maxH = 6; }
+function applyRepeatDefaults(t) {
+  if (t.repeat === 'weekly' && !t.days) t.days = [];
+  if (t.repeat === 'cycle' && !t.steps) t.steps = [{ label: 'Do it', min: 7, max: 7 }];
+  if (t.repeat === 'uses' && !t.min) { t.min = 3; t.max = 4; }
+  if (t.repeat === 'hours' && !t.minH) { t.minH = 4; t.maxH = 6; }
 }
 
 // ── Settings ────────────────────────────────────────────────────
@@ -944,7 +918,7 @@ function renderSettings() {
           ${seg('emojiGender', EMOJI_GENDERS, s.emojiGender || 'neutral')}
         </div>
       </div>`)}
-    <div class="actions" data-cat="info clothes timings cycle look"${cat === 'app' ? ' hidden' : ''}><button class="btn primary" type="submit">Save</button></div>
+    <div class="actions" data-cat="info clothes timings cycle look"${cat === 'app' || cat === 'areas' ? ' hidden' : ''}><button class="btn primary" type="submit">Save</button></div>
   </form>
   ${part('cycle', 'Past periods', `
     ${periods.length ? `<ul class="hist">${periods.map((p) =>
@@ -965,6 +939,7 @@ function renderSettings() {
       <label>end <input type="date" name="illPastEnd" max="${today()}"></label>
     </div>
     <button type="button" class="btn small" data-action="ill-add">Add</button>`)}
+  ${part('areas', 'Areas', renderAreas())}
   ${part('app', 'Reminders', renderReminders())}
   ${part('app', 'Data', `
     <p class="sub">Everything is stored only on this phone, in the browser. Save a backup now and then.</p>
@@ -973,7 +948,44 @@ function renderSettings() {
       <label class="btn">Load backup<input type="file" accept="application/json,.json" data-action="import" hidden></label>
     </div>
     <div class="actions"><button class="btn danger quiet" data-action="reset">Reset everything</button></div>
-    <p class="sub version">Cleasy version ${APP_VERSION}</p>`)}`;
+    <p class="sub version">Afterglow version ${APP_VERSION}</p>`)}`;
+}
+
+/** Settings → Areas: changes are saved right away, apart from the main Save button. */
+function renderAreas() {
+  const n = (id) => state.tasks.filter((t) => t.area === id).length;
+  const last = state.areas.length - 1;
+  const rows = state.areas.map((a, i) => `<li class="row arearow">
+      <input name="area-icon" data-id="${esc(a.id)}" value="${esc(a.icon || '')}" maxlength="8" placeholder="🙂" aria-label="Emoji">
+      <div class="body"><input name="area-name" data-id="${esc(a.id)}" value="${esc(a.name)}" aria-label="Name">
+        <div class="sub">${tasksWord(n(a.id))}</div></div>
+      <button type="button" class="icon" data-action="area-move" data-id="${esc(a.id)}" data-dir="-1" aria-label="Move up"${i ? '' : ' disabled'}>↑</button>
+      <button type="button" class="icon" data-action="area-move" data-id="${esc(a.id)}" data-dir="1" aria-label="Move down"${i < last ? '' : ' disabled'}>↓</button>
+      <button type="button" class="icon" data-action="area-del" data-id="${esc(a.id)}" aria-label="Delete"${last ? '' : ' disabled'}>×</button>
+    </li>`).join('');
+  return `<p class="sub">Areas of life your tasks belong to: hygiene, health, home, anything. Today can show one at a time.
+      A task's area is changed in its editor.</p>
+    <ul class="list">${rows}</ul>
+    <div class="minirow"><input name="newArea" placeholder="New area, e.g. Home"><button type="button" class="btn small" data-action="area-add">Add</button></div>
+    <h3 class="subhead">Ready-made</h3>
+    <p class="sub">Tick what you need. Intervals count from today: if you last did something on another day,
+      set it in the task with “Done on this day”. Intervals and notes can be changed in All tasks.</p>
+    ${AREA_SETS.map(renderSet).join('')}`;
+}
+
+/** One ready-made area: the tasks not added yet, as ticks (the usual ones ticked to start with). */
+function renderSet(set) {
+  const have = new Set(state.tasks.map((t) => t.id));
+  const left = set.tasks.filter((t) => !have.has(t.id));
+  const a = areaById(set.area.id) || set.area;
+  const key = `set-${set.area.id}`;
+  const head = `${areaTitle(a)} · ${left.length ? `${tasksWord(left.length)} to add` : 'all added'}`;
+  if (!left.length) return `<div class="setbox done"><div class="g-head">${head}</div></div>`;
+  return `<details class="setbox" data-key="${key}"${view.open.has(key) ? ' open' : ''}><summary class="g-head">${head}</summary>
+    <div class="chips">${left.map((t) => `<label class="chip"><input type="checkbox" name="${key}" value="${t.id}"${t.pick ? ' checked' : ''}>
+      ${t.icon ? `${esc(personalEmoji(t.icon))} ` : ''}${esc(t.name)} <span class="sub">${esc(scheduleSummary(t))}</span></label>`).join('')}</div>
+    <div class="actions"><button type="button" class="btn small primary" data-action="set-add" data-id="${set.area.id}">Add to ${esc(a.name)}</button></div>
+  </details>`;
 }
 
 // ── Products ────────────────────────────────────────────────────
@@ -1010,7 +1022,7 @@ function renderProductEditor() {
     ${field('Suits skin types', `<div class="chips"><label class="chip"><input type="checkbox" name="skinAll"${(p.skinTypes || []).length ? '' : ' checked'}> All</label>${Object.entries(SKIN_TYPES).map(([k, v]) =>
       `<label class="chip"><input type="checkbox" name="skinTypes" value="${k}"${(p.skinTypes || []).includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>`)}
     ${field('Note', `<textarea name="note" rows="4" placeholder="active ingredients, where to buy, how to use">${esc(p.note || '')}</textarea>`)}
-    ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.kind !== 'once' && accepts(t, p.type)).map((t) => {
+    ${field('Used in', `<div class="chips">${state.tasks.filter((t) => t.repeat !== 'once' && accepts(t, p.type)).map((t) => {
       const on = (p.usedIn || []).includes(t.id);
       return `<label class="chip"><input type="checkbox" name="usedIn" value="${t.id}"${on ? ' checked' : ''}> ${esc(t.name)}${t.enabled === false ? ' (off)' : ''}</label>`;
     }).join('') || '<small>No task uses this type yet. Allow it in a task’s “Product types it uses”.</small>'}</div>`, 'A step that is off gets turned on when you attach a product to it.')}
@@ -1032,7 +1044,13 @@ async function checkReminders() {
   if (Notification.permission === 'denied') { reminders.status = 'denied'; return; }
   if (!('periodicSync' in reg)) { reminders.status = Notification.permission === 'granted' ? 'only-test' : 'off'; return; }
   const tags = await reg.periodicSync.getTags().catch(() => []);
-  reminders.status = tags.includes('cleasy-daily') ? 'on' : 'off';
+  if (tags.includes(OLD_REMINDER_TAG)) {
+    // turned on before the app was renamed: move it to the new name
+    await reg.periodicSync.unregister(OLD_REMINDER_TAG).catch(() => {});
+    await reg.periodicSync.register(REMINDER_TAG, { minInterval: 12 * 3600 * 1000 }).catch(() => {});
+    tags.push(REMINDER_TAG);
+  }
+  reminders.status = tags.includes(REMINDER_TAG) ? 'on' : 'off';
 }
 
 function renderReminders() {
@@ -1060,7 +1078,7 @@ async function enableReminders() {
   const reg = await navigator.serviceWorker.ready;
   if ('periodicSync' in reg) {
     try {
-      await reg.periodicSync.register('cleasy-daily', { minInterval: 12 * 3600 * 1000 });
+      await reg.periodicSync.register(REMINDER_TAG, { minInterval: 12 * 3600 * 1000 });
     } catch { /* Chrome only allows this for installed apps */ }
   }
   snapshotForReminders();
@@ -1212,7 +1230,7 @@ function advanceNotes(id, el) {
 const actions = {
   toggle(id, el) {
     const date = today();
-    const linked = state.tasks.filter((t) => t.kind === 'uses' && t.autoUse === id && t.enabled !== false);
+    const linked = state.tasks.filter((t) => t.repeat === 'uses' && t.autoUse === id && t.enabled !== false);
     if (removeLastEvent(id, 'done', date)) {
       // undo the automatic +1 that came with it
       for (const t of linked) {
@@ -1240,6 +1258,9 @@ const actions = {
     }
   },
   'dismiss-notice'() { view.notice = null; },
+  'show-area'(id) {
+    try { if (id) localStorage.setItem(AREA_KEY, id); else localStorage.removeItem(AREA_KEY); } catch { /* just for now */ }
+  },
   'settings-cat'(cat) {
     view.settingsCat = cat;
     app.querySelectorAll('[data-cat]').forEach((el) => { el.hidden = !el.dataset.cat.split(' ').includes(cat); });
@@ -1285,7 +1306,8 @@ const actions = {
   note(id) { view.notes.has(id) ? view.notes.delete(id) : view.notes.add(id); },
   edit(id) { openEditor(byId()[id]); return 'noop'; },
   new() {
-    openEditor({ id: 'c-' + uid(), name: '', group: 'other', kind: 'cycle', steps: [{ label: 'Do it', min: 7, max: 7 }], note: '', productTypes: [] });
+    const area = shownArea() || state.areas[0]?.id || 'other';
+    openEditor({ id: 'c-' + uid(), name: '', area, group: null, timeOfDay: 'anytime', repeat: 'cycle', steps: [{ label: 'Do it', min: 7, max: 7 }], note: '', productTypes: [] });
     return 'noop';
   },
   back() { go('tasks'); return 'noop'; },
@@ -1327,7 +1349,7 @@ const actions = {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `cleasy-${today()}.json`;
+    a.download = `afterglow-${today()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return 'noop';
@@ -1407,7 +1429,7 @@ const actions = {
   },
   'reminders-on'() { enableReminders().then(render); return 'noop'; },
   'reminders-off'() {
-    navigator.serviceWorker.ready.then((r) => r.periodicSync?.unregister('cleasy-daily')).then(checkReminders).then(render);
+    navigator.serviceWorker.ready.then((r) => r.periodicSync?.unregister(REMINDER_TAG)).then(checkReminders).then(render);
     return 'noop';
   },
   'reminders-test'() {
@@ -1415,16 +1437,60 @@ const actions = {
       if (p !== 'granted') return;
       const sc = careScore(state.tasks, state.events, today(), ctx(), Date.now());
       const left = sc.todayItems.filter((x) => !x.done).length;
-      return navigator.serviceWorker.ready.then((r) => r.showNotification('Cleasy', {
+      return navigator.serviceWorker.ready.then((r) => r.showNotification('Afterglow', {
         body: `Score ${sc.score}. ${left ? `${tasksWord(left)} left` : 'All done'}`,
-        icon: 'icons/icon-192.png', tag: 'cleasy-daily',
+        icon: 'icons/icon-192.png', tag: REMINDER_TAG,
       }));
     }).then(checkReminders).then(render);
     return 'noop';
   },
+  'area-add'() {
+    const name = (app.querySelector('[name=newArea]')?.value || '').trim();
+    if (!name) return 'noop';
+    state.areas.push({ id: 'a-' + uid(), name, icon: '' });
+    save();
+  },
+  'set-add'(id) {
+    const set = AREA_SETS.find((x) => x.area.id === id);
+    if (!set) return 'noop';
+    const ids = [...app.querySelectorAll(`[name="set-${id}"]:checked`)].map((x) => x.value);
+    const have = new Set(state.tasks.map((t) => t.id));
+    const add = set.tasks.filter((t) => ids.includes(t.id) && !have.has(t.id));
+    if (!add.length) return 'noop';
+    if (!areaById(id)) state.areas.push(clone(set.area));
+    for (const t of add) {
+      const { pick, ...task } = clone(t);
+      // a dentist visit every 6 months shouldn't be due the day it's added: count from today
+      if (task.repeat === 'cycle') task.lastDate = today();
+      state.tasks.push({ ...task, area: id });
+    }
+    save();
+  },
+  'area-move'(id, el) {
+    const i = state.areas.findIndex((a) => a.id === id);
+    const j = i + Number(el.dataset.dir);
+    if (i < 0 || j < 0 || j >= state.areas.length) return 'noop';
+    [state.areas[i], state.areas[j]] = [state.areas[j], state.areas[i]];
+    save();
+  },
+  'area-del'(id) {
+    const i = state.areas.findIndex((a) => a.id === id);
+    if (i < 0 || state.areas.length < 2) return 'noop';
+    const a = state.areas[i];
+    const tasks = state.tasks.filter((t) => t.area === id);
+    // its tasks go to the area above (or below, for the first one)
+    const to = state.areas[i ? i - 1 : 1];
+    const ask = tasks.length
+      ? `Delete “${a.name}” and move its ${tasksWord(tasks.length)} to “${to.name}”?`
+      : `Delete “${a.name}”?`;
+    if (!confirm(ask)) return 'noop';
+    for (const t of tasks) t.area = to.id;
+    state.areas.splice(i, 1);
+    save();
+  },
   reset() {
     if (!confirm('Erase everything logged and all settings, and start over?')) return 'noop';
-    state = freshState();
+    state = migrate(null);
     save();
   },
 };
@@ -1555,10 +1621,24 @@ app.addEventListener('change', (e) => {
     el.closest('.form').querySelector('.three').classList.toggle('no-midday', !el.checked);
     return;
   }
-  if (el.dataset.action === 'kind') {
+  if (el.name === 'area-name' || el.name === 'area-icon') {
+    const a = areaById(el.dataset.id);
+    if (!a) return;
+    if (el.name === 'area-name') {
+      a.name = el.value.trim() || a.name;
+      el.value = a.name; // an emptied name goes back to the old one
+    } else a.icon = el.value.trim();
+    save();
+    return;
+  }
+  if (el.dataset.action === 'area') {
+    // the group suggestions follow the area
     collectForm();
-    view.draft.kind = el.value;
-    applyKindDefaults(view.draft);
+    render();
+  } else if (el.dataset.action === 'repeat') {
+    collectForm();
+    view.draft.repeat = el.value;
+    applyRepeatDefaults(view.draft);
     render();
   } else if (el.dataset.action === 'set-next') {
     // stepIndex = (offset + doneCount) mod n  →  solve for offset
@@ -1580,7 +1660,7 @@ app.addEventListener('change', (e) => {
         save();
         go('today');
       } catch {
-        alert('This doesn’t look like a Cleasy backup.');
+        alert('This doesn’t look like an Afterglow (or Cleasy) backup.');
       }
     });
   }
@@ -1689,6 +1769,52 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     .catch(() => { reminders.status = 'no-sw'; });
 } else {
   reminders.status = 'no-sw';
+}
+
+// ── Back button ─────────────────────────────────────────────────
+// The app keeps one extra history entry, so the phone's back button lands here instead of closing it.
+// Back closes a dialog, leaves an editor, and on the main tabs asks for a second tap within 2 s
+// (with a light buzz); that second tap finds no entry left and the phone closes the app as usual.
+const EXIT_WINDOW = 2000;
+const back = { guarded: false, timer: null };
+function guardBack() {
+  if (back.guarded) return;
+  history.pushState({ afterglow: 'guard' }, '');
+  back.guarded = true;
+}
+window.addEventListener('popstate', () => {
+  back.guarded = false;
+  clearTimeout(back.timer);
+  if (document.querySelector('.clock-overlay')) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  } else if (view.tab === 'edit') {
+    go('tasks');
+  } else if (view.tab === 'product') {
+    go('products');
+  } else {
+    navigator.vibrate?.(20);
+    toast('Tap back again to exit', EXIT_WINDOW);
+    back.timer = setTimeout(guardBack, EXIT_WINDOW); // no second tap: back to normal
+    return;
+  }
+  guardBack();
+});
+// Chrome skips history entries added before the user has touched the page, so the guard is set on the first touch
+document.addEventListener('pointerdown', guardBack, { once: true, capture: true });
+
+/** A short message over the tab bar that goes away by itself. */
+function toast(text, ms = 2000) {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    el.setAttribute('role', 'status');
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(el.hideTimer);
+  el.hideTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 
 applyTheme();
