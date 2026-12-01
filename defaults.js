@@ -104,7 +104,7 @@ export const REPEATS = {
 
 // productTypes: which product types a task can use ([] = no products, e.g. clothes).
 // Names say what you do (Moisturizing); the attached products are shown under the name.
-export const DEFAULT_TASKS = [
+const TASKS = [
   // ── Evening routine ───────────────────────────────────────────
   {
     id: 'wash',
@@ -423,6 +423,22 @@ export const DEFAULT_TASKS = [
   })),
 ];
 
+// How much each task weighs in the score: missing an important one costs more; the rest are normal.
+// The user can change it in the task editor.
+export const IMPORTANCE_LEVELS = { low: 'Nice to have', normal: 'Normal', high: 'Important' };
+const IMPORTANT = new Set([
+  'teeth-am', 'teeth-pm', 'pad',
+  'health-pills-am', 'health-pills-pm', 'health-empty', 'health-lenses',
+  'pets-feed-am', 'pets-feed-pm', 'pets-water', 'pets-fleas', 'pets-worms',
+]);
+const MINOR = new Set([
+  'haircut', 'hairbrush', 'depil-legs', 'depil-underarms', 'depil-bikini', 'depil-arms', 'depil-face',
+  'health-eyes', 'home-fridge', 'home-kettle', 'home-floors', 'pets-claws',
+]);
+const withImportance = (t) => ({ ...t, importance: IMPORTANT.has(t.id) ? 'high' : MINOR.has(t.id) ? 'low' : 'normal' });
+
+export const DEFAULT_TASKS = TASKS.map(withImportance);
+
 /** When to take something relative to a meal (supplements, pills); shown under the task's name. */
 export const FOOD = {
   empty: 'on an empty stomach',
@@ -443,7 +459,7 @@ const daily = (id, icon, name, group, timeOfDay, extra = {}) => ({
   id, icon, name, group, repeat: 'daily', timeOfDay, productTypes: [], ...extra,
 });
 
-export const AREA_SETS = [
+export const AREA_SETS = ([
   {
     area: { id: 'health', name: 'Health', icon: '💊' },
     tasks: [
@@ -494,4 +510,4 @@ export const AREA_SETS = [
       cycle('pets-claws', '✂️', 'Trim the claws', 'Care', 14, 28),
     ],
   },
-];
+]).map((set) => ({ ...set, tasks: set.tasks.map(withImportance) }));

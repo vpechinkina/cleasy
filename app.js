@@ -2,7 +2,7 @@ import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, illnessStatus, postponedUntil, postponeMax, careScore, SCORE, dayPart, partsOf,
 } from './engine.js';
-import { DEFAULT_TASKS, TIMES_OF_DAY, REPEATS, FOOD, AREA_SETS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
+import { DEFAULT_TASKS, TIMES_OF_DAY, REPEATS, FOOD, AREA_SETS, IMPORTANCE_LEVELS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 import { migrate } from './migrate.js';
 
 const KEY = 'afterglow:v1';
@@ -138,7 +138,8 @@ function cycleTitle(t, step) {
 function scheduleSummary(t) {
   const when = (t.repeat === 'daily' || t.repeat === 'weekly') && t.timeOfDay && t.timeOfDay !== 'anytime'
     ? ` · ${lowerFirst(TIMES_OF_DAY[t.timeOfDay])}` : '';
-  return repeatSummary(t) + when;
+  const weight = t.importance === 'high' ? ' · important' : t.importance === 'low' ? ' · nice to have' : '';
+  return repeatSummary(t) + when + weight;
 }
 function repeatSummary(t) {
   switch (t.repeat) {
@@ -478,9 +479,9 @@ function renderToday() {
     saveFailed ? '<p class="warn">Can’t save data in this browser. Your check-offs will be lost when you close it.</p>' : '',
     newDayBanner,
     view.notice ? `<section class="notice"><p>${esc(view.notice)}</p><button class="btn small" data-action="dismiss-notice">Got it</button></section>` : '',
+    areaChips(),
     renderScore(date),
     renderFeelingCard(ps, illnessStatus(state.illnesses, date)),
-    areaChips(),
     body,
   ].join('');
 }
@@ -548,7 +549,9 @@ function renderFeelingCard(ps, is) {
 }
 
 function renderScore(date) {
-  const sc = careScore(state.tasks, state.events, date, ctx(), Date.now());
+  // filtered to one area on Today: the score is that area's
+  const area = shownArea();
+  const sc = careScore(state.tasks, state.events, date, ctx(), Date.now(), { area });
   const left = sc.todayItems.filter((x) => !x.done).length;
   const step = nextStep(sc.todayItems);
   let headline;
@@ -575,6 +578,7 @@ function renderScore(date) {
       <div class="g-num"><strong>${sc.score}</strong><span>of 100</span></div>
     </div>
     <div class="g-text">
+      ${area ? `<div class="g-area">${areaTitle(areaById(area))}</div>` : ''}
       <div class="g-head">${headline}</div>
       ${step ? `<div class="g-next">Next: <b>${esc(step)}</b></div>` : ''}
       <div class="g-parts">
@@ -755,6 +759,8 @@ function renderEditor() {
     ${specific}
     ${productSection(t)}
     ${rulesHtml}
+    <div class="field"><span>Importance</span>${seg('importance', IMPORTANCE_LEVELS, t.importance || 'normal')}
+      <small>How much skipping it lowers the score. Late interval tasks cost little at first and more the later they get.</small></div>
     ${field('Note: which product, how to do it', `<textarea name="note" rows="4">${esc(t.note || '')}</textarea>`)}
     ${t.repeat === 'cycle' || t.repeat === 'uses' ? `<label class="chip"><input type="checkbox" name="earlyBonus"${t.earlyBonus ? ' checked' : ''}> score bonus when done early (+1 per day)</label>` : ''}
     ${t.repeat === 'cycle' ? `<label class="chip"><input type="checkbox" name="afterIllness"${t.afterIllness ? ' checked' : ''}> change after being ill</label>` : ''}
@@ -797,6 +803,7 @@ function collectForm() {
   t.group = (fd.get('group') || '').trim() || null;
   if (fd.has('timeOfDay')) t.timeOfDay = fd.get('timeOfDay');
   if (fd.has('food')) t.food = fd.get('food') || null;
+  t.importance = fd.get('importance') || 'normal';
   if (!t.timeOfDay) t.timeOfDay = 'anytime';
   t.note = fd.get('note') || '';
   t.enabled = fd.get('enabled') === 'on';

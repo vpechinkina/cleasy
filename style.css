@@ -172,6 +172,7 @@ details.section[open] > summary h2::after { content: " ▴"; }
 .g-num span { color: var(--muted); font-size: .8rem; }
 .score.over .g-num strong { color: var(--gold); }
 .g-text { min-width: 0; flex: 1; }
+.g-area { font-size: .85rem; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
 .g-head { font-weight: 650; font-size: 1.05rem; }
 .g-next { margin-top: 4px; }
 .g-parts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; color: var(--muted); font-size: .85rem; }

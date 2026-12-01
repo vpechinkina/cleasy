@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   todayStr, addDays, diffDays, weekday, isScheduled, blockReason, cycleInfo, usesInfo,
-  careScore, dayRequired, periodStatus, hoursInfo, dayPart, illnessStatus, lastIllnessEnd, postponedUntil, postponeMax,
+  careScore, dayRequired, periodStatus, hoursInfo, dayPart, illnessStatus, lastIllnessEnd, postponedUntil, postponeMax, lateness,
 } from '../engine.js';
 import { DEFAULT_TASKS, DEFAULT_SETTINGS } from '../defaults.js';
 
@@ -310,4 +310,74 @@ test('postponed due task: out of the score until it comes back, history kept', (
   assert.equal(req('2026-11-29'), false);
   assert.equal(req('2026-12-01'), false);
   assert.equal(req('2026-12-02'), true); // back again
+});
+
+// ── Importance and lateness ─────────────────────────────────────
+
+// A daily task done every day, and bedding every 7–14 days changed on 1 Nov: it's due on 15 Nov
+const calm = (extra = {}) => [
+  { id: 'teeth', name: 'Teeth', repeat: 'daily', timeOfDay: 'evening' },
+  { id: 'bedding', name: 'Bedding', repeat: 'cycle', lastDate: '2026-11-01', steps: [{ label: 'Change', min: 7, max: 14 }], ...extra },
+];
+const LS = { ...SETTINGS, startedAt: '2026-10-01' };
+const teethUntil = (date) => Array.from({ length: 30 }, (_, i) => addDays(date, -i)).map((d) => ev('teeth', d));
+const lateScore = (date, tasks = calm()) => careScore(tasks, teethUntil(date), date, LS).score;
+
+test('lateness: nothing on the deadline, growing with the interval, capped', () => {
+  assert.equal(lateness(0, 14), 0);
+  assert.ok(lateness(1, 14) < 0.1);
+  assert.equal(lateness(7, 14), 0.5);
+  assert.equal(lateness(14, 14), 1);
+  assert.equal(lateness(40, 14), 1);
+});
+
+test('late bedding: a day costs almost nothing, a week more, two weeks more still, but not everything', () => {
+  const onTime = lateScore('2026-11-15'); // the deadline itself
+  const day = lateScore('2026-11-16');
+  const week = lateScore('2026-11-22');
+  const twoWeeks = lateScore('2026-11-29');
+  const month = lateScore('2026-12-20');
+  assert.equal(onTime, 100);
+  assert.ok(day >= 97, `a day late: ${day}`);
+  assert.ok(day > week && week > twoWeeks && twoWeeks >= month, `${day} ${week} ${twoWeeks} ${month}`);
+  // even a month late, with everything else done, the score stays at half or more
+  assert.ok(month >= 50, `a month late: ${month}`);
+});
+
+test('an important late task costs more than a minor one', () => {
+  const high = lateScore('2026-11-22', calm({ importance: 'high' }));
+  const low = lateScore('2026-11-22', calm({ importance: 'low' }));
+  assert.ok(high < lateScore('2026-11-22') && lateScore('2026-11-22') < low, `${high} ${low}`);
+});
+
+test('importance: skipping an important daily task costs more than a nice-to-have one', () => {
+  const tasks = [
+    { id: 'pill', name: 'Pill', repeat: 'daily', timeOfDay: 'morning', importance: 'high' },
+    { id: 'balm', name: 'Lip balm', repeat: 'daily', timeOfDay: 'morning', importance: 'low' },
+  ];
+  const days = (id) => Array.from({ length: 8 }, (_, i) => ev(id, addDays('2026-11-30', -i)));
+  const skippedPill = careScore(tasks, days('balm'), '2026-11-30', LS).score;
+  const skippedBalm = careScore(tasks, days('pill'), '2026-11-30', LS).score;
+  // weights: important 2, nice to have 0.5 → every day 2 of 2.5 done (80%) or 0.5 of 2.5 (20%)
+  assert.equal(skippedBalm, 80);
+  assert.equal(skippedPill, 20);
+});
+
+test('a task never logged is listed but costs nothing', () => {
+  const tasks = [...calm(), { id: 'new', name: 'Descale kettle', repeat: 'cycle', steps: [{ label: 'Do it', min: 30, max: 60 }] }];
+  const sc = careScore(tasks, teethUntil('2026-11-10'), '2026-11-10', LS);
+  assert.ok(sc.todayItems.some((x) => x.t.id === 'new'));
+  assert.equal(sc.score, 100);
+});
+
+test('score for one area only counts that area’s tasks', () => {
+  const tasks = [
+    { id: 'teeth', name: 'Teeth', repeat: 'daily', timeOfDay: 'evening', area: 'hygiene' },
+    { id: 'pill', name: 'Pill', repeat: 'daily', timeOfDay: 'morning', area: 'health' },
+  ];
+  const events = teethUntil('2026-11-30'); // pills never taken
+  assert.equal(careScore(tasks, events, '2026-11-30', LS, null, { area: 'hygiene' }).score, 100);
+  assert.equal(careScore(tasks, events, '2026-11-30', LS, null, { area: 'health' }).score, 0);
+  const all = careScore(tasks, events, '2026-11-30', LS).score;
+  assert.ok(all > 0 && all < 100);
 });

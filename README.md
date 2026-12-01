@@ -14,12 +14,17 @@ personal setup (profile, products, intervals) lives in the app and in backup fil
 
 - **usual**: average share of required tasks done over the previous 7 days;
 - **today**: share of today's required tasks done so far;
+- the shares are weighted by **importance** (set per task: nice to have ×0.5, normal ×1, important ×2),
+  and a late interval task costs according to **how late** it is compared to its interval: nothing on the
+  deadline, then growing up to the cost of one missed daily task. Bedding every 7–14 days: a day late ≈ 0.07,
+  a week late 0.5, two weeks or more 1. A task never logged yet costs nothing;
 - **ahead**: +1 for every day before the deadline on tasks with the early bonus
   (bedding, pillowcases, towels), over the last 7 days, max +20;
 - **violation** (retinol on the wrong day, toner on a retinol evening, a paused mask):
   −10 each, and no ahead bonus for the week.
 
 So 70 means "usually on track, today not started", 100 means "all done", up to 120 means "ahead of schedule".
+With Today filtered to one area, the score is that area's.
 
 ## Features
 

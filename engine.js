@@ -306,6 +306,22 @@ export function onceInfo(task, events) {
 
 export const SCORE = { base: 70, today: 30, aheadMax: 20, violation: 10, window: 7 };
 
+/** How much a task weighs in the score. Tasks without a level are “normal”. */
+export const IMPORTANCE = { low: 0.5, normal: 1, high: 2 };
+export const importanceOf = (t) => IMPORTANCE[t.importance] ?? 1;
+
+/**
+ * How much a late interval task (every N–M days, after N–M uses) costs while it isn't done:
+ * nothing on its deadline, then it grows with how late it is compared to the interval, up to the cost
+ * of one missed daily task. Bedding every 7–14 days: a day late ≈ 0.07, a week ≈ 0.5, two weeks or more 1.
+ */
+export function lateness(overBy, max) {
+  if (!overBy || overBy <= 0) return 0;
+  return Math.min(1, overBy / Math.max(1, max));
+}
+/** An illness-triggered change (toothbrush) costs this much until it's done. */
+const AFTER_ILLNESS = 0.5;
+
 /** Required tasks for a date and whether they're done. today=true also includes tasks never logged. */
 export function dayRequired(tasks, events, date, settings, { today = false, nowMs = null } = {}) {
   const map = Object.fromEntries(tasks.map((t) => [t.id, t]));
@@ -316,30 +332,46 @@ export function dayRequired(tasks, events, date, settings, { today = false, nowM
       if (t.optional || !isScheduled(t, date, settings)) continue;
       const done = hasEvent(events, t.id, date);
       if (!done && (hasEvent(events, t.id, date, 'skip') || blockReason(t, date, map, events, 0, settings))) continue;
-      items.push({ t, done });
+      items.push({ t, done, stake: 1 });
     } else if (t.repeat === 'hours') {
       if (!today || nowMs === null || !isLive(t, date, settings)) continue;
       const info = hoursInfo(t, events, nowMs);
-      if (info.status === 'overdue' || info.status === 'unknown') items.push({ t, done: false, info });
-      else if (hasEvent(events, t.id, date)) items.push({ t, done: true, info });
+      if (info.status === 'overdue' || info.status === 'unknown') items.push({ t, done: false, info, stake: 1 });
+      else if (hasEvent(events, t.id, date)) items.push({ t, done: true, info, stake: 1 });
     } else if (t.repeat === 'cycle') {
       if (!isLive(t, date, settings)) continue;
       const info = cycleInfo(t, events, date, settings);
       if (!info.doneToday && postponedUntil(events, t.id, date)) continue; // postponed: no penalty
       if (info.status === 'due' || info.status === 'overdue' || (today && info.status === 'unknown')) {
-        items.push({ t, done: info.doneToday, info });
+        // never logged: listed so it gets a first date, but it costs nothing yet
+        const stake = info.status === 'unknown' ? 0
+          : Math.max(lateness(info.overBy, info.max), info.afterIllness ? AFTER_ILLNESS : 0);
+        items.push({ t, done: info.doneToday, info, stake });
       }
     } else if (t.repeat === 'uses') {
       if (!isLive(t, date, settings)) continue;
       const before = events.filter((e) => e.taskId !== t.id || e.date < date || (e.date === date && e.type !== 'done'));
       const info = usesInfo(t, before);
-      if (info.status === 'due' || info.status === 'overdue') items.push({ t, done: hasEvent(events, t.id, date) });
+      if (info.status === 'due' || info.status === 'overdue') {
+        items.push({ t, done: hasEvent(events, t.id, date), stake: lateness(info.count - t.max, t.max) });
+      }
     }
   }
   return items;
 }
 
-const ratio = (items) => (items.length ? items.filter((x) => x.done).length / items.length : 1);
+/**
+ * Share of a day's tasks done, weighted: a done task counts its importance; one not done counts
+ * its importance × how much it costs (a missed daily task in full, a late interval task by lateness).
+ */
+export function ratio(items) {
+  let got = 0, of = 0;
+  for (const x of items) {
+    const w = importanceOf(x.t);
+    if (x.done) { got += w; of += w; } else of += w * (x.stake ?? 1);
+  }
+  return of ? got / of : 1;
+}
 
 /** “Done” check-offs in a range: which were ahead of schedule and which broke it. */
 export function judgeEvents(tasks, events, from, to, settings) {
@@ -371,16 +403,19 @@ export function judgeEvents(tasks, events, from, to, settings) {
   return { ahead, violations };
 }
 
-export function careScore(tasks, events, date, settings, nowMs = null) {
-  const todayItems = dayRequired(tasks, events, date, settings, { today: true, nowMs });
+/** The score for all tasks, or for one area (area: its id); rules between tasks still see every task. */
+export function careScore(tasks, events, date, settings, nowMs = null, { area = null } = {}) {
+  const mine = (x) => !area || x.t.area === area;
+  const todayItems = dayRequired(tasks, events, date, settings, { today: true, nowMs }).filter(mine);
   const past = [];
   for (let i = 1; i <= SCORE.window; i++) {
     const d = addDays(date, -i);
     if (settings.startedAt && d < settings.startedAt) break;
-    past.push(ratio(dayRequired(tasks, events, d, settings)));
+    past.push(ratio(dayRequired(tasks, events, d, settings).filter(mine)));
   }
   const usual = past.length ? past.reduce((a, b) => a + b, 0) / past.length : 1;
-  const { ahead, violations } = judgeEvents(tasks, events, addDays(date, -(SCORE.window - 1)), date, settings);
+  const judged = judgeEvents(tasks, events, addDays(date, -(SCORE.window - 1)), date, settings);
+  const ahead = judged.ahead.filter(mine), violations = judged.violations.filter(mine);
   const base = SCORE.base * usual;
   const today = SCORE.today * ratio(todayItems);
   const bonus = violations.length ? 0 : Math.min(SCORE.aheadMax, ahead.reduce((s, a) => s + a.days, 0));
