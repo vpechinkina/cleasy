@@ -213,14 +213,19 @@ function personalEmoji(icon) {
   if (tone) s = s.replace(/\p{Emoji_Modifier_Base}(?!\p{Emoji_Modifier})/u, (c) => c + tone);
   return s;
 }
+/** How far back “Already done” goes from the long-press sheet (older dates: Log in the task). */
+const PAST_DAYS = 60;
 const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
 
-/** hold: a long press offers “Postpone for…” up to this many days (due tasks only). */
-function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '', hold = 0 }) {
+/**
+ * A long press opens a sheet: hold — “Postpone for…” up to this many days (due tasks only);
+ * past — “Already done” up to this many days back (cycle tasks not done today).
+ */
+function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '', hold = 0, past = 0 }) {
   const check = muted
     ? '<span class="check ghost" aria-hidden="true"></span>'
     : `<button class="check${done ? ' on' : ''}" data-action="${action}" data-id="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Undo' : 'Done'}"></button>`;
-  return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}" data-row="${t.id}"${hold ? ` data-hold="${hold}"` : ''}>
+  return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}" data-row="${t.id}"${hold || past ? ` data-hold="${hold}" data-past="${past}"` : ''}>
     ${check}
     <div class="body"><div class="title">${ico(t)}${esc(title)}</div>${prodLine(t)}${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
     ${infoBtn(t)}
@@ -377,10 +382,12 @@ function renderToday() {
       else if (info.status === 'due') sub = `due today · ${days(info.since)} since last${phase}`;
       else sub = `due, whenever you can · ${days(info.since)} since last${phase}`;
       sub = joinSub(sub, howTo(t), companions(t));
+      // done earlier but forgot to log: any day after the last time, up to yesterday
+      const past = info.since === null ? PAST_DAYS : Math.min(PAST_DAYS, info.since - 1);
       if (info.status === 'window') {
-        may.push({ k: info.since, html: row({ t, title, sub }) });
+        may.push({ k: info.since, html: row({ t, title, sub, past }) });
       } else {
-        now.push({ k: info.status === 'overdue' ? 100 + info.overBy : 50, html: row({ t, title, sub, hold: postponeMax(info) }) });
+        now.push({ k: info.status === 'overdue' ? 100 + info.overBy : 50, html: row({ t, title, sub, hold: postponeMax(info), past }) });
       }
     } else if (t.repeat === 'uses') {
       const info = usesInfo(t, ev);
@@ -1331,7 +1338,7 @@ const actions = {
     const d = document.querySelector('[name=markDate]').value;
     if (!d) return 'noop';
     collectForm(); commitDraft();
-    addEvent(view.draft.id, 'done', d);
+    markDone(view.draft.id, d);
   },
   pause() {
     const d = document.querySelector('[name=pauseDate]').value;
@@ -1502,22 +1509,39 @@ const actions = {
   },
 };
 
-// ── Long press on a due task: “Postpone for…” ──────────────────
+// ── Long press on a task: “Already done” and “Postpone for…” ───
 
-function openPostpone(id, maxDays) {
+/** Check a task off on an earlier day, with the automatic +1 it brings (shower → towel). */
+function markDone(id, date) {
+  addEvent(id, 'done', date);
+  for (const t of state.tasks) {
+    if (t.repeat === 'uses' && t.autoUse === id && t.enabled !== false) addEvent(t.id, 'use', date, { via: id });
+  }
+}
+
+function openPostpone(id, maxDays, pastDays = 0) {
   const t = byId()[id];
   if (!t) return;
+  const d = today();
   // up to 10 days every day is offered; for longer intervals, a sensible spread plus the maximum
   const opts = maxDays <= 10
     ? Array.from({ length: maxDays }, (_, i) => i + 1)
     : [...new Set([1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60].filter((n) => n < maxDays).concat(maxDays))];
+  const ago = (n) => (n === 1 ? 'yesterday' : `${days(n)} ago`);
+  const quick = Array.from({ length: Math.min(pastDays, 3) }, (_, i) => i + 1);
+  const pastBlock = pastDays ? `<div class="clock-title">Already done</div>
+    <div class="postpone-opts">${quick.map((n) => `<button type="button" class="btn" data-ago="${n}">${ago(n)}</button>`).join('')}</div>
+    ${pastDays > quick.length ? `<div class="minirow past-date"><input type="date" name="pastDate" value="${addDays(d, -quick.length - 1)}"
+      min="${addDays(d, -pastDays)}" max="${addDays(d, -1)}" aria-label="Done on"><button type="button" class="btn small" data-k="past">Done on this day</button></div>` : ''}` : '';
+  const postponeBlock = maxDays ? `<div class="clock-title">Postpone for…</div>
+    <div class="postpone-opts">${opts.map((n) => `<button type="button" class="btn" data-days="${n}">${days(n)}</button>`).join('')}</div>
+    <p class="sub">No penalty: it’s off the list and the score until then. Up to ${days(maxDays)} for this task.</p>` : '';
   const box = document.createElement('div');
   box.className = 'clock-overlay';
-  box.innerHTML = `<div class="clock-sheet postpone" role="dialog" aria-modal="true" aria-label="Postpone">
-    <div class="clock-title">Postpone for…</div>
+  box.innerHTML = `<div class="clock-sheet postpone" role="dialog" aria-modal="true" aria-label="${maxDays ? 'Postpone or log' : 'Log'}">
     <div class="postpone-task">${ico(t)}${esc(t.name)}</div>
-    <div class="postpone-opts">${opts.map((n) => `<button type="button" class="btn" data-days="${n}">${days(n)}</button>`).join('')}</div>
-    <p class="sub">No penalty: it’s off the list and the score until then. Up to ${days(maxDays)} for this task.</p>
+    ${pastBlock}
+    ${postponeBlock}
     <div class="actions clock-actions"><button type="button" class="btn quiet" data-k="cancel">Cancel</button></div>
   </div>`;
   const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -1527,8 +1551,14 @@ function openPostpone(id, maxDays) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.days) {
-      const d = today();
       addEvent(id, 'postpone', d, { until: addDays(d, +b.dataset.days) });
+      view.notes.delete(id);
+      render();
+    } else if (b.dataset.ago || b.dataset.k === 'past') {
+      const on = b.dataset.ago ? addDays(d, -b.dataset.ago) : box.querySelector('[name=pastDate]').value;
+      const input = box.querySelector('[name=pastDate]');
+      if (!on || (input && !b.dataset.ago && !input.checkValidity())) return input?.reportValidity();
+      markDone(id, on);
       view.notes.delete(id);
       render();
     }
@@ -1536,7 +1566,7 @@ function openPostpone(id, maxDays) {
   });
   document.addEventListener('keydown', onKey);
   document.body.append(box);
-  box.querySelector('[data-days]').focus();
+  box.querySelector('[data-ago], [data-days]').focus();
 }
 
 const press = { timer: null, x: 0, y: 0, fired: false };
@@ -1549,7 +1579,7 @@ app.addEventListener('pointerdown', (e) => {
   press.timer = setTimeout(() => {
     press.fired = true;
     navigator.vibrate?.(15);
-    openPostpone(li.dataset.row, +li.dataset.hold);
+    openPostpone(li.dataset.row, +li.dataset.hold, +li.dataset.past || 0);
   }, 550);
 });
 const cancelPress = () => clearTimeout(press.timer);

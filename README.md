@@ -65,6 +65,8 @@ With Today filtered to one area, the score is that area's.
 - Long press on a task in Due → "Postpone for…": from 1 day up to the slack in its interval (max − min,
   e.g. bedding every 7–14 days → up to 7). No penalty: it's off the lists and the score until then and
   waits in "Coming up" with "bring back". The days before the postponement keep their history.
+- Did it earlier but forgot to check it off? Long press on a task in Due or "Can do today" → "Already done":
+  yesterday, 2–3 days ago or any date since the last time. The schedule counts from that day.
 - Profile: age, skin type (for combination skin: a type per zone — forehead, nose, chin, cheeks,
   under the eyes), allergies, notes,
   how often you wear a bra.

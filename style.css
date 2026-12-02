@@ -296,12 +296,16 @@ details.field[open] { gap: 8px; }
 /* Switched-off tasks in All tasks */
 .link-row.muted { opacity: .5; }
 
-/* Long press on a due task → Postpone for… */
+/* Long press on a task → Already done / Postpone for… */
 li.row[data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .postpone-task { font-weight: 600; margin-top: 4px; }
 .postpone-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 14px 0 6px; }
 .postpone-opts .btn { justify-content: center; }
 .clock-sheet.postpone .sub { margin: 6px 0 0; }
+.clock-sheet.postpone .postpone-task + .clock-title { margin-top: 14px; }
+.clock-sheet.postpone .postpone-opts + .clock-title, .clock-sheet.postpone .past-date + .clock-title { margin-top: 18px; }
+.past-date { margin-top: 4px; }
+.past-date input { flex: 1; min-width: 0; }
 
 /* Settings → Areas */
 .arearow { align-items: center; gap: 8px; }
