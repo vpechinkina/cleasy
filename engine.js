@@ -381,7 +381,8 @@ export function judgeEvents(tasks, events, from, to, settings) {
   for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
     if (e.type !== 'done' || e.date < from || e.date > to) continue;
     const t = map[e.taskId];
-    if (!t) continue;
+    // a task that was turned off isn't judged: its old check-offs don't count against the schedule
+    if (!t || t.enabled === false) continue;
     if (t.repeat === 'daily' || t.repeat === 'weekly') {
       const reason = !isScheduled(t, e.date, settings)
         ? (isPaused(t, e.date) ? 'paused' : 'off schedule')

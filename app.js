@@ -562,7 +562,9 @@ function renderScore(date) {
   const left = sc.todayItems.filter((x) => !x.done).length;
   const step = nextStep(sc.todayItems);
   let headline;
-  if (sc.violations.length) headline = 'Schedule broken: no bonus this week';
+  if (sc.violations.length) headline = sc.violations.length === 1
+    ? 'One task was done off schedule'
+    : 'A few tasks were done off schedule';
   else if (!left && sc.bonus) headline = 'You’re ahead of schedule';
   else if (!left) headline = 'All done for today';
   else headline = `${tasksWord(left)} left today`;

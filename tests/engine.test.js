@@ -177,6 +177,14 @@ test('score: retinol on the wrong day → violation, no bonus', () => {
   assert.ok(sc.score < 100);
 });
 
+test('score: a task turned off is no longer judged for past check-offs', () => {
+  const events = [...washDays('2026-11-28', 8), ev('retinol', '2026-12-01'), ev('retinol', '2026-12-03')];
+  const off = mini.map((t) => (t.id === 'retinol' ? { ...t, enabled: false } : t));
+  const sc = careScore(off, events, '2026-12-05', S);
+  assert.equal(sc.violations.length, 0);
+  assert.equal(sc.penalty, 0);
+});
+
 test('score: a missed Tuesday retinol lowers “usual”', () => {
   const events = [...washDays('2026-11-28', 7), ev('retinol', '2026-12-04')];
   const sc = careScore(mini, events, '2026-12-05', S);
