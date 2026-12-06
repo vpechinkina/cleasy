@@ -3,7 +3,7 @@
 import { careScore, todayStr } from './engine.js';
 import { migrate } from './migrate.js';
 
-const VERSION = 'afterglow-v23';
+const VERSION = 'afterglow-v24';
 const DATA = 'afterglow-data';
 // 'cleasy-daily': reminders turned on before the app was renamed (the app moves them on its next start)
 const TAGS = ['afterglow-daily', 'cleasy-daily'];

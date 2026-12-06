@@ -96,6 +96,35 @@ test('checking off today keeps the task in its list', () => {
   assert.equal(info.doneTodayStep.label, 'Anti-dandruff shampoo + conditioner');
 });
 
+test('hair: a wash logged as another step keeps the skipped step next', () => {
+  const hair = byId.hair;
+  // the anti-dandruff wash was due, but only the regular shampoo was done
+  const events = [ev('hair', '2026-11-28'), { ...ev('hair', '2026-12-01'), step: 0 }];
+  let info = cycleInfo(hair, events, '2026-12-01', SETTINGS);
+  assert.equal(info.doneTodayStep.label, 'Regular shampoo');
+  info = cycleInfo(hair, events, '2026-12-03', SETTINGS);
+  assert.equal(info.step.label, 'Anti-dandruff shampoo + conditioner');
+});
+
+test('hair: a step with “at least every N days” comes up when it has waited that long', () => {
+  const hair = { ...byId.hair, steps: [byId.hair.steps[0], { ...byId.hair.steps[1], maxGap: 4 }] };
+  // anti-dandruff on the 1st: by turn the regular wash is next
+  let events = [{ ...ev('hair', '2026-12-01'), step: 1 }];
+  assert.equal(cycleInfo(hair, events, '2026-12-03', SETTINGS).step.label, 'Regular shampoo');
+  // the anti-dandruff turn was done as regular twice: 4 days after the 1st it's anti-dandruff
+  events = [...events, { ...ev('hair', '2026-12-03'), step: 0 }, { ...ev('hair', '2026-12-04'), step: 0 }];
+  assert.equal(cycleInfo(hair, events, '2026-12-05', SETTINGS).step.label, 'Anti-dandruff shampoo + conditioner');
+  // by turn it's the regular wash, but 4 days have passed since the anti-dandruff one: it wins
+  events = [{ ...ev('hair', '2026-12-01'), step: 1 }];
+  assert.equal(cycleInfo(hair, events, '2026-12-05', SETTINGS).step.label, 'Anti-dandruff shampoo + conditioner');
+});
+
+test('next step picked in the editor applies from then on', () => {
+  const hair = { ...byId.hair, nextStep: { index: 0, date: '2026-12-02', ts: 1e15 } };
+  const events = [{ ...ev('hair', '2026-12-01'), step: 1 }, { ...ev('hair', '2026-11-28'), step: 0 }];
+  assert.equal(cycleInfo(hair, events, '2026-12-03', SETTINGS).step.label, 'Regular shampoo');
+});
+
 test('pillowcase: flip, then change', () => {
   const p = byId.pillowcase;
   let info = cycleInfo(p, [], '2026-12-01', SETTINGS);

@@ -1,6 +1,7 @@
 import {
   todayStr, addDays, diffDays, isScheduled, blockReason, hasEvent,
   cycleInfo, usesInfo, onceInfo, hoursInfo, periodStatus, illnessStatus, postponedUntil, postponeMax, careScore, SCORE, dayPart, partsOf,
+  dayRatio, dayRequired, weekday,
 } from './engine.js';
 import { DEFAULT_TASKS, TIMES_OF_DAY, REPEATS, FOOD, AREA_SETS, IMPORTANCE_LEVELS, SKIN_TYPES, SKIN_ZONES, PRODUCT_TYPES, PRODUCT_TASK } from './defaults.js';
 import { migrate } from './migrate.js';
@@ -9,7 +10,7 @@ const KEY = 'afterglow:v1';
 const OLD_KEY = 'cleasy:v1'; // the app used to be called Cleasy
 const REMINDER_TAG = 'afterglow-daily';
 const OLD_REMINDER_TAG = 'cleasy-daily';
-const APP_VERSION = '2026-12-01.1'; // shown in Settings; bump together with VERSION in sw.js
+const APP_VERSION = '2026-12-06.1'; // shown in Settings; bump together with VERSION in sw.js
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LOCALE = 'en-GB';
 const BRA_MODES = { daily: 'I wear one every day', sometimes: 'Some days', none: 'I don’t wear one' };
@@ -213,6 +214,16 @@ function personalEmoji(icon) {
   if (tone) s = s.replace(/\p{Emoji_Modifier_Base}(?!\p{Emoji_Modifier})/u, (c) => c + tone);
   return s;
 }
+/**
+ * For an alternating task checked off on a date: links to say another step was actually done
+ * (only the regular wash, not the anti-dandruff one); the skipped step then stays next.
+ */
+function stepSwitch(t, info, date) {
+  if (!info.doneToday || t.steps.length < 2) return '';
+  const others = t.steps.map((s, i) => [s, i]).filter(([, i]) => i !== info.doneTodayStepIndex);
+  return `actually did: ${others.map(([s, i]) =>
+    `<button class="link" data-action="set-step" data-id="${t.id}" data-step="${i}" data-date="${date}">${esc(lowerFirst(s.label))}</button>`).join(', ')}`;
+}
 /** How far back “Already done” goes from the long-press sheet (older dates: Log in the task). */
 const PAST_DAYS = 60;
 const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
@@ -221,10 +232,10 @@ const joinSub = (...xs) => xs.filter(Boolean).join(' · ');
  * A long press opens a sheet: hold — “Postpone for…” up to this many days (due tasks only);
  * past — “Already done” up to this many days back (cycle tasks not done today).
  */
-function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '', hold = 0, past = 0 }) {
+function row({ t, title, sub, done, action = 'toggle', muted = false, extra = '', hold = 0, past = 0, date = null }) {
   const check = muted
     ? '<span class="check ghost" aria-hidden="true"></span>'
-    : `<button class="check${done ? ' on' : ''}" data-action="${action}" data-id="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Undo' : 'Done'}"></button>`;
+    : `<button class="check${done ? ' on' : ''}" data-action="${action}" data-id="${t.id}"${date ? ` data-date="${date}"` : ''} aria-pressed="${done}" aria-label="${done ? 'Undo' : 'Done'}"></button>`;
   return `<li class="row${done ? ' done' : ''}${muted ? ' muted' : ''}" data-row="${t.id}"${hold || past ? ` data-hold="${hold}" data-past="${past}"` : ''}>
     ${check}
     <div class="body"><div class="title">${ico(t)}${esc(title)}</div>${prodLine(t)}${sub ? `<div class="sub">${sub}</div>` : ''}${extra}${noteBlock(t)}</div>
@@ -361,7 +372,7 @@ function renderToday() {
         const early = t.earlyBonus && (info.status === 'window' || info.status === 'early');
         const ahead = info.max - info.since;
         (early ? may : now).push({ k: -1, html: row({ t, title, done: true,
-          sub: early ? `done ${days(ahead)} ahead of schedule · +${ahead}` : 'done today' }) });
+          sub: joinSub(early ? `done ${days(ahead)} ahead of schedule · +${ahead}` : 'done today', stepSwitch(t, info, date)) }) });
         continue;
       }
       const back = postponedUntil(ev, t.id, date);
@@ -611,6 +622,145 @@ function animateScore() {
   view.lastScore = view.pendingScore;
 }
 
+// ── Calendar: how the days went, and going back to one ─────────
+
+const monthOf = (d) => d.slice(0, 7);
+function monthTitle(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return new Intl.DateTimeFormat(LOCALE, { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 1));
+}
+function shiftMonth(ym, n) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+}
+/** How good a day was, from the share of its tasks done: 0 (nothing) … 4 (everything). */
+function dayLevel(r) {
+  if (r >= 0.999) return 4;
+  if (r >= 0.75) return 3;
+  if (r >= 0.5) return 2;
+  if (r > 0) return 1;
+  return 0;
+}
+const LEVEL_NAMES = ['nothing done', 'a little', 'half or more', 'most of it', 'everything'];
+
+function renderCalendar() {
+  if (view.day) return renderPastDay(view.day);
+  const cur = today();
+  const ym = view.month || monthOf(cur);
+  const first = `${ym}-01`;
+  const len = diffDays(first, `${shiftMonth(ym, 1)}-01`);
+  const cx = ctx();
+  const cache = new Map();
+  const started = state.settings.startedAt;
+  const lead = (weekday(first) + 6) % 7; // weeks start on Monday
+  const cells = Array.from({ length: lead }, () => '<span class="cal-cell blank"></span>');
+  const scores = [];
+  let full = 0;
+  for (let i = 0; i < len; i++) {
+    const d = addDays(first, i);
+    const n = i + 1;
+    if (d > cur || (started && d < started)) {
+      cells.push(`<span class="cal-cell off">${n}</span>`);
+      continue;
+    }
+    const isToday = d === cur;
+    const sc = careScore(state.tasks, state.events, d, cx, isToday ? Date.now() : null, { cache });
+    const items = dayRequired(state.tasks, state.events, d, cx, isToday ? { today: true, nowMs: Date.now() } : {});
+    const r = isToday ? sc.today / SCORE.today : dayRatio(state.tasks, state.events, d, cx, { cache });
+    const lv = items.length ? dayLevel(r) : 'none';
+    if (!isToday) { scores.push(sc.score); if (lv === 4) full++; }
+    cells.push(`<button type="button" class="cal-cell lv${lv}${isToday ? ' today' : ''}" data-action="open-day" data-id="${d}"
+      aria-label="${esc(humanDate(d))}: score ${sc.score}${items.length ? `, ${LEVEL_NAMES[lv]}` : ''}">
+      <span class="cal-n">${n}</span><span class="cal-s">${sc.score}</span></button>`);
+  }
+  const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+  const canNext = ym < monthOf(cur);
+  const canPrev = !started || ym > monthOf(started);
+  return `<header class="top">
+      <button class="link" data-action="month" data-id="-1"${canPrev ? '' : ' disabled'} aria-label="Previous month">‹</button>
+      <div class="date">${esc(monthTitle(ym))}</div>
+      <button class="link" data-action="month" data-id="1"${canNext ? '' : ' disabled'} aria-label="Next month">›</button>
+    </header>
+    <section class="cal">
+      <div class="cal-grid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<span class="cal-wd">${w}</span>`).join('')}${cells.join('')}</div>
+      <div class="cal-legend">${[0, 1, 2, 3, 4].map((l) => `<span><i class="lv${l}"></i>${LEVEL_NAMES[l]}</span>`).join('')}</div>
+      <p class="sub">The number is the day’s care score; the colour, how much of that day’s tasks got done.
+        Tap a day to see it and fix the check-offs.</p>
+      ${avg !== null ? `<p class="cal-sum">Average score <b>${avg}</b> · ${days(full)} with everything done</p>` : ''}
+    </section>`;
+}
+
+/** A past day: its check-offs, which can be changed (done, undone, done as another step, something else done). */
+function renderPastDay(date) {
+  const cur = today();
+  const cx = ctx();
+  const ev = state.events;
+  const map = byId();
+  const sc = careScore(state.tasks, ev, date, cx, date === cur ? Date.now() : null);
+  const required = sc.todayItems.filter((x) => x.stake > 0 || x.done);
+  const doneN = required.filter((x) => x.done).length;
+  const ps = periodStatus(state.periods, date, cx);
+  const live = state.tasks.filter((t) => t.enabled !== false && (t.during !== 'period' || ps.inPeriod));
+  const shown = new Set();
+  const routine = [], interval = [];
+
+  for (const t of live.filter((x) => x.repeat === 'daily' || x.repeat === 'weekly')
+    .sort((a, b) => Object.keys(TIMES_OF_DAY).indexOf(a.timeOfDay) - Object.keys(TIMES_OF_DAY).indexOf(b.timeOfDay) || (a.order ?? 99) - (b.order ?? 99))) {
+    const isDone = hasEvent(ev, t.id, date);
+    if (!isScheduled(t, date, cx) && !isDone) continue;
+    shown.add(t.id);
+    const reason = isDone ? null : blockReason(t, date, map, ev, 0, cx);
+    const skipped = !isDone && hasEvent(ev, t.id, date, 'skip');
+    const time = TIMES_OF_DAY[t.timeOfDay || 'anytime'];
+    if (reason || skipped) {
+      routine.push(row({ t, title: t.name, muted: true, sub: joinSub(time, reason ? `not that day: ${esc(reason)}` : 'skipped') }));
+    } else {
+      routine.push(row({ t, title: t.name, done: isDone, date, sub: joinSub(time, t.optional ? 'optional' : '') }));
+    }
+  }
+  for (const t of live) {
+    if (t.repeat === 'cycle') {
+      const info = cycleInfo(t, ev, date, cx);
+      const step = info.doneToday ? info.doneTodayStep : info.step;
+      if (info.doneToday) {
+        interval.push(row({ t, title: cycleTitle(t, step), done: true, date, sub: stepSwitch(t, info, date) }));
+      } else if (['window', 'due', 'overdue'].includes(info.status) && !postponedUntil(ev, t.id, date)) {
+        const sub = info.status === 'window' ? `could do · ${days(info.since)} since last` : `was due · ${days(info.since)} since last`;
+        interval.push(row({ t, title: cycleTitle(t, step), date, sub }));
+      } else continue;
+      shown.add(t.id);
+    } else if ((t.repeat === 'uses' && !t.autoUse && !t.wear) || t.repeat === 'once') {
+      if (!hasEvent(ev, t.id, date)) continue;
+      shown.add(t.id);
+      interval.push(row({ t, title: t.name, done: true, date, sub: t.repeat === 'uses' ? 'changed' : 'done' }));
+    }
+  }
+  // anything else can be logged as done that day (it was done early, or isn't on the lists)
+  const others = live.filter((t) => !shown.has(t.id) && t.repeat !== 'hours' && !t.autoUse && !t.wear &&
+    !(t.repeat === 'once' && onceInfo(t, ev).done));
+  const prev = addDays(date, -1), next = addDays(date, 1);
+  const started = state.settings.startedAt;
+  return `<header class="top">
+      <button class="link" data-action="close-day">‹ Calendar</button>
+      <div class="day-nav">
+        <button class="link" data-action="open-day" data-id="${prev}"${started && prev < started ? ' disabled' : ''} aria-label="Day before">‹</button>
+        <button class="link" data-action="open-day" data-id="${next}"${next > cur ? ' disabled' : ''} aria-label="Day after">›</button>
+      </div>
+    </header>
+    <div class="date">${esc(humanDate(date))}${date === cur ? ' · today' : ''}</div>
+    <section class="dayscore lv${required.length ? dayLevel(sc.today / SCORE.today) : 'none'}">
+      <strong>${sc.score}</strong><span>care score · ${doneN} of ${required.length} required done</span>
+    </section>
+    ${section('Routine', routine)}
+    ${section('Interval tasks', interval)}
+    ${others.length ? `<section class="section"><h2>Also done that day</h2>
+      <div class="minirow"><select name="otherTask" aria-label="Task">${others.map((t) =>
+        `<option value="${t.id}">${t.icon ? `${esc(personalEmoji(t.icon))} ` : ''}${esc(t.name)}</option>`).join('')}</select>
+      <button class="btn small" data-action="log-other" data-id="${date}">Done</button></div></section>` : ''}
+    ${date === cur ? '<p class="sub">This is the current day: the Today tab shows it in full.</p>' : ''}`;
+}
+
 // ── All tasks screen ────────────────────────────────────────────
 
 // How many wears clothes take before washing: a reference, not tracked
@@ -688,7 +838,7 @@ function rowsEditor(kind, rows) {
       <label>min ${num(`${kind}-min-${i}`, r.min, 1)}</label>
       <label>max ${num(`${kind}-max-${i}`, r.max, 1)}</label>
       ${rows.length > (isPhase ? 0 : 1) ? `<button type="button" class="icon" data-action="del-${kind}" data-i="${i}" aria-label="Remove">×</button>` : ''}
-    </div>`).join('');
+    </div>${!isPhase && rows.length > 1 ? `<div class="minirow gap"><label>at least every ${num(`step-gap-${i}`, r.maxGap || '', 0)} days</label></div>` : ''}`).join('');
   return `${lines}<button type="button" class="link" data-action="add-${kind}">+ ${isPhase ? 'phase' : 'step'}</button>`;
 }
 
@@ -707,7 +857,7 @@ function renderEditor() {
       field('Start on', `<input type="date" name="startDate" value="${esc(t.startDate || '')}">`, 'Empty means right away.');
   } else if (t.repeat === 'cycle') {
     specific = field('Steps (days since last time)', rowsEditor('step', t.steps),
-      'Several steps take turns, e.g. flip → change.') +
+      'Several steps take turns, e.g. flip → change. “At least every N days” brings a step up out of turn when it has waited that long (anti-dandruff twice a week: 4). Empty: just in turn.') +
       field('Phased plan', rowsEditor('phase', t.phases || []),
         `Optional. Days count from the routine start (${shortDate(state.settings.planStart)}) and replace the interval.`);
   } else if (t.repeat === 'hours') {
@@ -730,7 +880,7 @@ function renderEditor() {
     const typeName = { done: t.repeat === 'uses' ? 'changed' : 'done', use: '+1', skip: 'skipped', postpone: 'postponed' };
     const stepSel = t.repeat === 'cycle' && t.steps.length > 1 ? (() => {
       const info = cycleInfo(t, state.events, addDays(date, 1), ctx());
-      return field('Next step', `<select name="nextStep" data-action="set-next">${t.steps.map((s, i) => `<option value="${i}"${i === info.nextStepIndex ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`);
+      return field('Next step', `<select name="nextStep" data-action="set-next">${t.steps.map((s, i) => `<option value="${i}"${i === info.stepIndex ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`);
     })() : '';
     const paused = t.pausedUntil && t.pausedUntil >= date;
     status = `<section class="section"><h2>Log</h2>
@@ -740,7 +890,7 @@ function renderEditor() {
       <div class="minirow">${paused
         ? `<span>Paused until ${shortDate(t.pausedUntil)}</span><button type="button" class="btn small" data-action="unpause">Resume</button>`
         : `<input type="date" name="pauseDate" value="${addDays(date, 7)}" min="${date}"><button type="button" class="btn small quiet" data-action="pause">Pause until</button>`}</div>
-      ${hist.length ? `<ul class="hist">${hist.map((e) => `<li>${shortDate(e.date)} · ${typeName[e.type] || e.type}${e.until ? ` until ${shortDate(e.until)}` : ''}<button type="button" class="icon" data-action="del-event" data-ev="${e.id}" aria-label="Delete">×</button></li>`).join('')}</ul>` : '<p class="sub">Nothing logged yet.</p>'}
+      ${hist.length ? `<ul class="hist">${hist.map((e) => `<li>${shortDate(e.date)} · ${typeName[e.type] || e.type}${Number.isInteger(e.step) && t.steps?.[e.step] && t.steps.length > 1 ? `: ${esc(lowerFirst(t.steps[e.step].label))}` : ''}${e.until ? ` until ${shortDate(e.until)}` : ''}<button type="button" class="icon" data-action="del-event" data-ev="${e.id}" aria-label="Delete">×</button></li>`).join('')}</ul>` : '<p class="sub">Nothing logged yet.</p>'}
     </section>`;
   }
 
@@ -842,7 +992,8 @@ function collectForm() {
   if (t.repeat === 'cycle') {
     t.steps = t.steps.map((s, i) => {
       const min = Math.max(1, n(`step-min-${i}`, s.min));
-      return { label: (fd.get(`step-label-${i}`) || '').trim() || 'Do it', min, max: Math.max(min, n(`step-max-${i}`, s.max)) };
+      const maxGap = Math.max(0, n(`step-gap-${i}`, 0)) || null;
+      return { label: (fd.get(`step-label-${i}`) || '').trim() || 'Do it', min, max: Math.max(min, n(`step-max-${i}`, s.max)), ...(maxGap ? { maxGap } : {}) };
     });
     t.phases = (t.phases || []).map((p, i) => {
       const min = Math.max(1, n(`phase-min-${i}`, p.min));
@@ -1193,6 +1344,7 @@ function render() {
   else if (view.tab === 'products') html = renderProducts();
   else if (view.tab === 'tasks') html = renderTasks();
   else if (view.tab === 'settings') html = renderSettings();
+  else if (view.tab === 'calendar') html = renderCalendar();
   else html = renderToday();
   app.innerHTML = html;
   animateScore();
@@ -1207,6 +1359,7 @@ function go(tab) {
   if (tab === 'settings') checkReminders().then(() => view.tab === 'settings' && render()).catch(() => {});
   if (tab !== 'edit') view.draft = null;
   if (tab !== 'product') view.product = null;
+  if (tab !== 'calendar') { view.day = null; view.month = null; }
   render();
   window.scrollTo(0, 0);
 }
@@ -1245,7 +1398,7 @@ function advanceNotes(id, el) {
 
 const actions = {
   toggle(id, el) {
-    const date = today();
+    const date = el?.dataset.date || today();
     const linked = state.tasks.filter((t) => t.repeat === 'uses' && t.autoUse === id && t.enabled !== false);
     if (removeLastEvent(id, 'done', date)) {
       // undo the automatic +1 that came with it
@@ -1255,10 +1408,17 @@ const actions = {
       }
       save();
     } else {
-      addEvent(id, 'done', date);
-      for (const t of linked) addEvent(t.id, 'use', date, { via: id });
+      markDone(id, date);
       advanceNotes(id, el);
     }
+  },
+  /** “Actually did: …”: which step of an alternating task this check-off was. */
+  'set-step'(id, el) {
+    const date = el.dataset.date || today();
+    const e = state.events.findLast((x) => x.taskId === id && x.type === 'done' && x.date === date);
+    if (!e) return 'noop';
+    e.step = +el.dataset.step;
+    save();
   },
   skip(id, el) {
     const reason = el.dataset.reason;
@@ -1274,6 +1434,19 @@ const actions = {
     }
   },
   'dismiss-notice'() { view.notice = null; },
+  'open-day'(d) {
+    if (!d || d > today()) return 'noop';
+    view.day = d;
+    view.month = monthOf(d);
+    window.scrollTo(0, 0);
+  },
+  'close-day'() { view.day = null; },
+  month(n) { view.month = shiftMonth(view.month || monthOf(today()), +n); },
+  'log-other'(date) {
+    const id = app.querySelector('[name=otherTask]')?.value;
+    if (!id) return 'noop';
+    markDone(id, date);
+  },
   'show-area'(id) {
     try { if (id) localStorage.setItem(AREA_KEY, id); else localStorage.removeItem(AREA_KEY); } catch { /* just for now */ }
   },
@@ -1515,7 +1688,11 @@ const actions = {
 
 /** Check a task off on an earlier day, with the automatic +1 it brings (shower → towel). */
 function markDone(id, date) {
-  addEvent(id, 'done', date);
+  const task = byId()[id];
+  // an alternating task remembers which step this was (the one whose turn it is; changeable afterwards)
+  const extra = task?.repeat === 'cycle' && task.steps.length > 1
+    ? { step: cycleInfo(task, state.events, date, ctx()).stepIndex } : {};
+  addEvent(id, 'done', date, extra);
   for (const t of state.tasks) {
     if (t.repeat === 'uses' && t.autoUse === id && t.enabled !== false) addEvent(t.id, 'use', date, { via: id });
   }
@@ -1680,12 +1857,9 @@ app.addEventListener('change', (e) => {
     applyRepeatDefaults(view.draft);
     render();
   } else if (el.dataset.action === 'set-next') {
-    // stepIndex = (offset + doneCount) mod n  →  solve for offset
+    // from now on the next step is this one (check-offs before it keep their steps)
     collectForm();
-    const t = view.draft;
-    const doneCount = state.events.filter((x) => x.taskId === t.id && x.type === 'done').length;
-    const n = t.steps.length;
-    t.stepOffset = (((+el.value - doneCount) % n) + n) % n;
+    view.draft.nextStep = { index: +el.value, date: today(), ts: Date.now() };
     commitDraft();
     render();
   } else if (el.dataset.action === 'import' && el.files[0]) {
@@ -1826,6 +2000,9 @@ window.addEventListener('popstate', () => {
   clearTimeout(back.timer);
   if (document.querySelector('.clock-overlay')) {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  } else if (view.tab === 'calendar' && view.day) {
+    view.day = null;
+    render();
   } else if (view.tab === 'edit') {
     go('tasks');
   } else if (view.tab === 'product') {

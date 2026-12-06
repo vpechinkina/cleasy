@@ -55,6 +55,9 @@ With Today filtered to one area, the score is that area's.
   no mask on a retinoid day or the day after.
 - "Every N–M days" tasks with alternating steps: pillowcase (flip → change),
   hair (e.g. regular shampoo → anti-dandruff shampoo + conditioner).
+  A checked-off step can be changed to the one actually done ("actually did: regular shampoo"):
+  the turn goes on from it, so the skipped step stays next. A step can also have "at least every N days"
+  (anti-dandruff twice a week: 4): when it has waited that long it comes up out of turn.
 - Phased plans: the day T-shirt interval tightens week by week on its own.
 - Bath towel: counted by the showers you check off; it joins the lists when it's time to change.
 - Bra in the daily routine: check it off on days you wear it, put it in the laundry after 2–3 wears.
@@ -62,6 +65,9 @@ With Today filtered to one area, the score is that area's.
 - Laundry guide in All tasks: how many wears jeans, sweaters, hoodies and different fabrics take.
   Anything can still be counted with an "After N–M uses" task.
 - Pause a task (e.g. the mask when skin is irritated), skip for today, log on a past date.
+- Days tab: a month calendar with each day's care score, coloured by how much of that day's tasks got done.
+  Tap a day to see it and fix it: check tasks off or undo them, change which step was done,
+  or log something else as done that day.
 - Long press on a task in Due → "Postpone for…": from 1 day up to the slack in its interval (max − min,
   e.g. bedding every 7–14 days → up to 7). No penalty: it's off the lists and the score until then and
   waits in "Coming up" with "bring back". The days before the postponement keep their history.

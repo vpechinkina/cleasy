@@ -337,3 +337,37 @@ li.row[data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user
   transition: opacity .18s, transform .18s;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Calendar: how the days went */
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-wd { text-align: center; font-size: .75rem; color: var(--muted); font-weight: 600; padding-bottom: 2px; }
+.cal-cell {
+  aspect-ratio: 1; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  font-variant-numeric: tabular-nums; padding: 0; cursor: pointer; color: var(--text);
+}
+.cal-cell.blank { border: 0; background: none; }
+.cal-cell.off { color: var(--muted); opacity: .45; cursor: default; font-size: .85rem; }
+.cal-cell.today { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cal-n { font-size: .8rem; color: var(--muted); line-height: 1; }
+.cal-s { font-weight: 650; font-size: 1rem; line-height: 1.1; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 12px 0 6px; font-size: .8rem; color: var(--muted); }
+.cal-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.cal-legend i { width: 12px; height: 12px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+.cal-sum { margin: 10px 0 0; }
+.lv0 { background: var(--hot-soft); }
+.lv1 { background: color-mix(in srgb, var(--hot-soft) 50%, var(--accent-soft)); }
+.lv2 { background: color-mix(in srgb, var(--accent-soft) 60%, var(--card)); }
+.lv3 { background: var(--accent-soft); }
+.lv4 { background: color-mix(in srgb, var(--accent) 35%, var(--accent-soft)); }
+.cal-cell.lv4 .cal-s { color: var(--accent); }
+.cal-cell.lv0 .cal-s { color: var(--hot); }
+.day-nav { display: flex; gap: 18px; }
+.day-nav .link, .top > .link[data-action=month] { font-size: 1.6rem; text-decoration: none; padding: 0 8px; }
+.top .link:disabled { color: var(--muted); opacity: .4; cursor: default; }
+.dayscore { display: flex; align-items: baseline; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin: 10px 0 18px; }
+.dayscore.lvnone { background: var(--card); }
+.dayscore strong { font-size: 2rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.dayscore span { color: var(--muted); font-size: .9rem; }
+.minirow.gap { margin: -2px 0 10px; }
+.minirow > select[name=otherTask] { flex: 1; min-width: 0; }

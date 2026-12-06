@@ -176,6 +176,46 @@ function classify(since, min, max) {
 }
 
 /**
+ * Which step of an alternating task comes next after these check-offs (sorted by date, then time).
+ * A check-off can say which step was actually done (e.step: done the regular wash instead of the
+ * anti-dandruff one); then the turn goes on from that step, so the skipped one stays next.
+ * Without e.step it's the step whose turn it was. task.nextStep ({ index, date, ts }, set in the editor)
+ * says “from here on the next step is this one”.
+ */
+export function stepWalk(task, done) {
+  const n = task.steps.length;
+  const ov = task.nextStep;
+  let cur = mod(task.stepOffset || 0, n);
+  let applied = !ov;
+  const lastByStep = {};
+  const steps = [];
+  for (const e of done) {
+    if (!applied && (e.date > ov.date || (e.date === ov.date && e.ts > ov.ts))) { cur = mod(ov.index, n); applied = true; }
+    const s = Number.isInteger(e.step) && e.step >= 0 && e.step < n ? e.step : cur;
+    steps.push(s);
+    lastByStep[s] = e.date;
+    cur = (s + 1) % n;
+  }
+  if (!applied) cur = mod(ov.index, n);
+  return { next: cur, lastByStep, steps };
+}
+
+/**
+ * The step whose turn it is on a date: the next one in turn, unless a step with “at least every
+ * N days” (step.maxGap) has gone that long without being done (anti-dandruff twice a week).
+ */
+function dueStep(task, walk, date) {
+  let best = walk.next, worst = 0;
+  task.steps.forEach((st, i) => {
+    const last = walk.lastByStep[i];
+    if (!st.maxGap || !last || i === walk.next) return;
+    const over = diffDays(last, date) - st.maxGap;
+    if (over >= 0 && over + 1 > worst) { worst = over + 1; best = i; }
+  });
+  return best;
+}
+
+/**
  * State of an “every N–M days” task on a date.
  * Computed from events BEFORE that date, so checking it off today doesn't move it out of its list.
  */
@@ -186,9 +226,10 @@ export function cycleInfo(task, events, date, settings) {
     .sort((a, b) => (a.date === b.date ? a.ts - b.ts : a.date < b.date ? -1 : 1));
   const before = all.filter((e) => e.date < date);
   const today = all.filter((e) => e.date === date);
-  const offset = task.stepOffset || 0;
 
-  const stepIndex = mod(offset + before.length, n);
+  const walkBefore = stepWalk(task, before);
+  const stepIndex = dueStep(task, walkBefore, date);
+  const walkAll = stepWalk(task, all);
   let last = task.lastDate || null;
   if (before.length) {
     const d = before[before.length - 1].date;
@@ -201,11 +242,12 @@ export function cycleInfo(task, events, date, settings) {
   const ill = task.afterIllness ? lastIllnessEnd(settings?.illnesses, date) : null;
   const afterIllness = Boolean(ill && (last === null || last < ill));
   if (afterIllness && status !== 'overdue') status = 'due';
+  const doneTodayStepIndex = today.length ? walkAll.steps[walkAll.steps.length - 1] : null;
 
   return {
     stepIndex,
     step: task.steps[stepIndex],
-    nextStepIndex: mod(offset + all.length, n),
+    nextStepIndex: dueStep(task, walkAll, addDays(date, 1)),
     min,
     max,
     phase,
@@ -215,7 +257,9 @@ export function cycleInfo(task, events, date, settings) {
     daysLeft: status === 'early' ? min - since : 0,
     overBy: status === 'overdue' ? since - max : 0,
     doneToday: today.length > 0,
-    doneTodayStep: today.length ? task.steps[mod(offset + before.length + today.length - 1, n)] : null,
+    doneTodayStep: today.length ? task.steps[doneTodayStepIndex] : null,
+    doneTodayStepIndex,
+    doneTodayEvent: today.length ? today[today.length - 1] : null,
     afterIllness,
   };
 }
@@ -373,6 +417,18 @@ export function ratio(items) {
   return of ? got / of : 1;
 }
 
+/**
+ * How much of a past day's tasks got done (0–1, weighted like the score), or null when nothing was due.
+ * cache (a Map) keeps the result per date, for the calendar, where every day's score looks back a week.
+ */
+export function dayRatio(tasks, events, date, settings, { area = null, cache = null } = {}) {
+  const key = `${area || ''}|${date}`;
+  if (cache?.has(key)) return cache.get(key);
+  const r = ratio(dayRequired(tasks, events, date, settings).filter((x) => !area || x.t.area === area));
+  cache?.set(key, r);
+  return r;
+}
+
 /** “Done” check-offs in a range: which were ahead of schedule and which broke it. */
 export function judgeEvents(tasks, events, from, to, settings) {
   const map = Object.fromEntries(tasks.map((t) => [t.id, t]));
@@ -405,14 +461,14 @@ export function judgeEvents(tasks, events, from, to, settings) {
 }
 
 /** The score for all tasks, or for one area (area: its id); rules between tasks still see every task. */
-export function careScore(tasks, events, date, settings, nowMs = null, { area = null } = {}) {
+export function careScore(tasks, events, date, settings, nowMs = null, { area = null, cache = null } = {}) {
   const mine = (x) => !area || x.t.area === area;
   const todayItems = dayRequired(tasks, events, date, settings, { today: true, nowMs }).filter(mine);
   const past = [];
   for (let i = 1; i <= SCORE.window; i++) {
     const d = addDays(date, -i);
     if (settings.startedAt && d < settings.startedAt) break;
-    past.push(ratio(dayRequired(tasks, events, d, settings).filter(mine)));
+    past.push(dayRatio(tasks, events, d, settings, { area, cache }));
   }
   const usual = past.length ? past.reduce((a, b) => a + b, 0) / past.length : 1;
   const judged = judgeEvents(tasks, events, addDays(date, -(SCORE.window - 1)), date, settings);
